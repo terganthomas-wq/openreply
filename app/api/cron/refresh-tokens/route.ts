@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
 import { refreshLongLivedToken } from "@/lib/meta/client";
+import { remindReviewLoginExpiry } from "@/lib/review-login/expiry";
 
 const DAYS_BEFORE_EXPIRY = 10;
 
@@ -14,6 +15,20 @@ export async function GET(request: NextRequest) {
       { success: false, error: "Unauthorized" },
       { status: 401 }
     );
+  }
+
+  // B1: the e-mails 14 and 3 days before the app review sign-in ends. Its
+  // own step: whatever happens to it, the token refresh below runs, and the
+  // other way round.
+  let reviewLoginReminder: string;
+  try {
+    reviewLoginReminder = (await remindReviewLoginExpiry(new Date())).outcome;
+  } catch (error) {
+    console.error(
+      "[Cron] App review sign-in reminder failed:",
+      error instanceof Error ? error.message : error
+    );
+    reviewLoginReminder = "error";
   }
 
   const cutoffDate = new Date();
@@ -107,6 +122,7 @@ export async function GET(request: NextRequest) {
       totalProcessed: accountsToRefresh.length,
       workspacesReset: usageReset.count,
       results,
+      reviewLoginReminder,
     },
   });
 }

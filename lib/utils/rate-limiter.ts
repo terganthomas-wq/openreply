@@ -153,10 +153,16 @@ export async function checkRateLimit(
  * Atomically reserve a DM send slot for an Instagram account.
  * This is the worker-safe path; it prevents concurrent jobs from all passing
  * the rate-limit check before any of them increments the Redis counter.
+ *
+ * `max` is the account's cap for the hour: Meta's 750 unless the caller
+ * passes a lower one (the app review's demo workspace: 10, B2 plan S4
+ * amendment E, so a busy reviewer cannot use up the app's limit that the
+ * live account shares).
  */
 export async function reserveDMSlot(
   instagramAccountId: string,
-  requeueAttempt: number = 0
+  requeueAttempt: number = 0,
+  max: number = RATE_LIMIT_MAX
 ): Promise<RateLimitResult> {
   const client = getRedis();
   const key = `rate:dm:${instagramAccountId}`;
@@ -165,7 +171,7 @@ export async function reserveDMSlot(
     RESERVE_DM_SLOT_SCRIPT,
     1,
     key,
-    RATE_LIMIT_MAX,
+    max,
     RATE_LIMIT_WINDOW
   );
   const values = Array.isArray(result) ? result : [];

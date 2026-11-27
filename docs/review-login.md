@@ -123,6 +123,55 @@ belongs to another workspace, and a request without a client address are
 recorded without a workspace, so they show in the operator's Diagnostics and
 never in the demo workspace.
 
+### For the operators
+
+The installation's operators (`OPERATOR_EMAILS`, by the signed-in user's
+address, outside the demo workspace) also see the app review in their
+Diagnostics; nobody else does, and without the variable it costs no query
+(`lib/review-login/operator-view.ts`):
+
+- "App review sign-in is on until …", and from 14 days before the end a
+  warning to set a later date in time.
+- A section "Demo workspace (app review)" per demo workspace: its accounts (a
+  lost connection, missing button taps, a pause for a Meta limit), its 20
+  newest events (Meta usage warnings, pauses and job failures of the demo
+  account carry its workspace), its 10 newest DM failures and skips and its
+  10 newest failed webhook deliveries. The demo workspace has no Diagnostics
+  of its own, so without this nobody would see them.
+
+## Reminder e-mails before the end
+
+The daily cron (`GET /api/cron/refresh-tokens`, 05:00 UTC) has a step of its
+own (`lib/review-login/expiry.ts`; a failure there never stops the token
+refresh, nor the other way round). While the sign-in is on, the first run
+with at most 14 days left sends the 14-day e-mail, the first run with at most
+3 days left the 3-day e-mail, each once per end date: a claim (`SET NX`) on
+`review-login:expiry-mail:<until>:<14|3>` for 40 days. When both are due at
+once, only the 3-day one goes out; a later date gets its own two. Recipients:
+`OPERATOR_EMAILS`, otherwise `ALLOWED_EMAILS`, one e-mail each with an
+`Idempotency-Key`. When nobody got it and a send got no answer, the claim
+goes back and the next day tries again. The copy
+(`lib/ops/review-login-expiry-email.ts`, German for `DEFAULT_LOCALE=de`,
+English otherwise) names the date, what happens then (the reviewers cannot
+sign in, and Meta rejects a review that still runs) and how to set a later
+date. Diagnostics records each send without an address.
+
+## Meta API budget
+
+The demo workspace shares the app's Meta limits with every other account.
+An account of the demo workspace therefore sends at most 10 automatic DMs to
+comments (private replies) an hour (`DEMO_PRIVATE_REPLIES_PER_HOUR`,
+`lib/review-login/demo-access.ts`; every other account keeps Meta's 750).
+Further comments wait 30 minutes, up to three times, then they are logged as
+`SKIPPED_RATE_LIMIT`; a manual send from the Comments page counts too. The
+other reads a reviewer causes are bounded as well: the Inbox (at most 40
+reads an hour per account), the Overview (insights for at most 12 posts,
+cached 6 hours), the Comments page (comment reads cached 60 seconds), and the
+comment sweep of the demo account every 30 minutes (a connection check, the
+media list and one comment read per post with an active campaign). The
+operator watches Diagnostics, the demo section included, while recording and
+during the review.
+
 ## The reviewer address stays out of other workspaces
 
 Open invitations to it are revoked, never accepted (also on every dashboard

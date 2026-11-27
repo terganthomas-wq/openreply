@@ -14,7 +14,8 @@ export type ReviewLoginOutcome =
   | "signed-in"
   | "many-failures"
   | "blocked"
-  | "no-client-ip";
+  | "no-client-ip"
+  | "expiry-mail";
 
 /** One event; a failed write is lost, never the sign-in. */
 export async function logReviewLoginEvent(

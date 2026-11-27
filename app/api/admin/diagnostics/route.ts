@@ -15,6 +15,11 @@ import {
 } from "@/lib/instagram/messaging-silence-incident";
 import { getWorkerAlerts, getWorkerHealth } from "@/lib/ops/worker-health";
 import { demoUnavailableResponse, isReviewDemo } from "@/lib/review-login/demo-access";
+import {
+  demoWorkspaceReports,
+  isOperatorUser,
+  reviewLoginStatus,
+} from "@/lib/review-login/operator-view";
 import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-access";
 
 export const runtime = "nodejs";
@@ -159,6 +164,17 @@ export async function GET() {
   // Accounts whose sending is paused for a Meta request limit, until when
   // and how many jobs wait for it (lib/queue/account-pause.ts).
   const accountPauses = await readAccountPauses(accounts);
+  // B1/B2: the operators of the installation (OPERATOR_EMAILS) also see the
+  // app review: the review sign-in's end date and the demo workspace, which
+  // has no Diagnostics of its own. Nobody else does: no query without the
+  // variable, one look at the reader's address with it.
+  const operator = await isOperatorUser(context.userId);
+  const review = operator
+    ? {
+        reviewLogin: reviewLoginStatus(new Date(now)),
+        demoWorkspaces: await demoWorkspaceReports(now),
+      }
+    : {};
   // A1: accounts whose connection Meta dropped (lib/instagram/connection-check.ts),
   // since when, why, and whether the owners got an e-mail about it.
   const connectionIncidents = accounts
@@ -243,6 +259,7 @@ export async function GET() {
       // member is asked to have one of them do it.
       canManageKeys: canManageWorkspace(context.role),
       canReconnect: canManageWorkspace(context.role),
+      ...review,
     },
   });
 }

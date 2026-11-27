@@ -100,6 +100,31 @@ interface DiagnosticsData {
   keyWarnings: KeyNeedingAttention[];
   // Whether the reader may create and revoke keys (owners and admins).
   canManageKeys: boolean;
+  // B1/B2, for the installation's operators only: the app review sign-in's
+  // end date while it is on, and the demo workspace.
+  reviewLogin?: { until: string; daysLeft: number } | null;
+  demoWorkspaces?: DemoWorkspace[];
+}
+
+type OperationalEvent = DiagnosticsData["operationalEvents"][number];
+
+interface DemoWorkspace {
+  id: string;
+  name: string;
+  accounts: Array<{
+    username: string;
+    connectionLost: {
+      since: string;
+      reason: ConnectionLostKind;
+      code: string | null;
+      alertSentAt: string | null;
+    } | null;
+    messagingSilentSince: string | null;
+    paused: { resumeAt: string; waiting: number | null } | null;
+  }>;
+  operationalEvents: OperationalEvent[];
+  dmFailures: DiagnosticsData["dmFailures"];
+  webhookFailures: DiagnosticsData["webhookFailures"];
 }
 
 function formatDate(value: string, locale: string) {
@@ -117,7 +142,7 @@ function formatTime(value: string, locale: string) {
 // The events about Meta's request limits, in the reader's language; every
 // other event shows the message it was stored with.
 function eventMessage(
-  event: DiagnosticsData["operationalEvents"][number],
+  event: OperationalEvent,
   { t, locale }: Pick<I18n, "t" | "locale">
 ): string {
   const detail = event.detail;
@@ -272,6 +297,193 @@ function Section({
   );
 }
 
+function DmFailureList({ items }: { items: DiagnosticsData["dmFailures"] }) {
+  const { t } = useI18n();
+  if (!items.length) return <EmptyState label={t("No DM failures or skips.")} />;
+  return (
+    <div className="space-y-3">
+      {items.map((item) => (
+        <div key={item.id} className="border-b border-border pb-3 last:border-0">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <p className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+              {item.automation.name}
+            </p>
+            <StatusBadge status={item.status} />
+          </div>
+          <p className="mt-1 truncate text-xs text-muted">
+            {item.commentText}
+          </p>
+          {item.errorMessage && (
+            <p className="mt-1 text-xs text-error">{item.errorMessage}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function WebhookFailureList({ items }: { items: DiagnosticsData["webhookFailures"] }) {
+  const { t, locale } = useI18n();
+  if (!items.length) return <EmptyState label={t("No failed webhook events.")} />;
+  return (
+    <div className="space-y-3">
+      {items.map((event) => (
+        <div key={event.id} className="border-b border-border pb-3 last:border-0">
+          <p className="text-sm font-semibold text-foreground">
+            {event.object ?? t("Instagram webhook")}
+          </p>
+          <p className="mt-1 text-xs text-error">
+            {event.errorMessage ?? t("Unknown error")}
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            {formatDate(event.createdAt, locale)}
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EventTimeline({ events }: { events: OperationalEvent[] }) {
+  const { t, locale } = useI18n();
+  if (!events.length) return <EmptyState label={t("No operational events recorded.")} />;
+  return (
+    <div className="space-y-3">
+      {events.map((event) => (
+        <div key={event.id} className="grid gap-2 border-b border-border pb-3 last:border-0 sm:grid-cols-[140px_1fr_auto]">
+          <p className="text-xs font-semibold text-muted">{event.source}</p>
+          <p className="min-w-0 break-words text-sm text-foreground">
+            {eventMessage(event, { t, locale })}
+          </p>
+          <p className="text-xs text-muted">{formatDate(event.createdAt, locale)}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// B1: the last valid day, as the reader writes dates (it is a UTC day).
+function formatUntil(until: string, locale: string) {
+  return new Date(`${until}T00:00:00.000Z`).toLocaleDateString(locale, {
+    timeZone: "UTC",
+    dateStyle: "medium",
+  });
+}
+
+/**
+ * B1, for the operators only: the app review sign-in is on, and from 14 days
+ * before its end a warning to set a later date in time.
+ */
+function ReviewLoginNotice({ status }: { status: { until: string; daysLeft: number } }) {
+  const { t, locale } = useI18n();
+  const date = formatUntil(status.until, locale);
+  return status.daysLeft <= 14 ? (
+    <section className="rounded border border-warning/30 bg-warning/10 p-4 sm:p-6">
+      <p className="text-sm font-semibold text-foreground">
+        {t(
+          "App review sign-in ends on {date}. After that, reviewers cannot sign in: set a later date in time.",
+          { date }
+        )}
+      </p>
+    </section>
+  ) : (
+    <p className="text-sm text-muted">{t("App review sign-in is on until {date}.", { date })}</p>
+  );
+}
+
+/**
+ * B2, for the operators only: the app review's demo workspace, which has no
+ * Diagnostics of its own: its accounts, events and failures.
+ */
+function DemoWorkspaceSection({ demo }: { demo: DemoWorkspace }) {
+  const { t, locale } = useI18n();
+  return (
+    <section className="panel rounded p-4 sm:p-6">
+      <h2 className="text-base font-semibold text-foreground">
+        {t("Demo workspace (app review)")}
+      </h2>
+      <p className="mt-1 text-sm text-muted">{demo.name}</p>
+
+      <h3 className="mt-5 text-sm font-semibold text-foreground">{t("Accounts")}</h3>
+      {demo.accounts.length ? (
+        <ul className="mt-2 space-y-2 text-sm text-foreground">
+          {demo.accounts.map((account) => (
+            <li key={account.username} className="break-words">
+              {account.connectionLost ? (
+                <>
+                  <span className="font-semibold text-error">
+                    {t("@{account}: connection lost since {time}", {
+                      account: account.username,
+                      time: formatIncidentTime(account.connectionLost.since, locale),
+                    })}
+                  </span>
+                  <span className="text-muted">
+                    {" · "}
+                    {t(CONNECTION_LOST_REASON_TEXT[account.connectionLost.reason], {
+                      product: PRODUCT_NAME,
+                    })}
+                    {account.connectionLost.code ? ` (${account.connectionLost.code})` : ""}
+                  </span>
+                </>
+              ) : account.messagingSilentSince ? (
+                <span className="font-semibold text-error">
+                  {t("@{account}: no button taps, DMs or read receipts since {time}", {
+                    account: account.username,
+                    time: formatIncidentTime(account.messagingSilentSince, locale),
+                  })}
+                </span>
+              ) : (
+                <span>
+                  <span className="font-semibold">@{account.username}</span>
+                  {" · "}
+                  {t("Connected")}
+                </span>
+              )}
+              {account.paused ? (
+                <span className="block text-warning">
+                  {t("@{account}: paused until {time}", {
+                    account: account.username,
+                    time: formatTime(account.paused.resumeAt, locale),
+                  })}
+                  {account.paused.waiting
+                    ? ` · ${t("Waiting: {count}", { count: account.paused.waiting })}`
+                    : ""}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm text-muted">{t("Not connected")}</p>
+      )}
+
+      <h3 className="mt-6 text-sm font-semibold text-foreground">
+        {t("Operational Event Timeline")}
+      </h3>
+      <div className="mt-2">
+        <EventTimeline events={demo.operationalEvents} />
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">
+            {t("Campaign DM Failures And Skips")}
+          </h3>
+          <div className="mt-2">
+            <DmFailureList items={demo.dmFailures} />
+          </div>
+        </div>
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">{t("Webhook Failures")}</h3>
+          <div className="mt-2">
+            <WebhookFailureList items={demo.webhookFailures} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function DiagnosticsPage() {
   const { t, label, locale } = useI18n();
   const [data, setData] = useState<DiagnosticsData | null>(null);
@@ -335,6 +547,8 @@ export default function DiagnosticsPage() {
           {t("Refresh")}
         </button>
       </div>
+
+      {data?.reviewLogin ? <ReviewLoginNotice status={data.reviewLogin} /> : null}
 
       {data?.connectionIncidents?.length ? (
         <section className="rounded border border-error/30 bg-error/10 p-4 sm:p-6">
@@ -528,50 +742,11 @@ export default function DiagnosticsPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title={t("Campaign DM Failures And Skips")}>
-          {data?.dmFailures.length ? (
-            <div className="space-y-3">
-              {data.dmFailures.map((item) => (
-                <div key={item.id} className="border-b border-border pb-3 last:border-0">
-                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                    <p className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-                      {item.automation.name}
-                    </p>
-                    <StatusBadge status={item.status} />
-                  </div>
-                  <p className="mt-1 truncate text-xs text-muted">
-                    {item.commentText}
-                  </p>
-                  {item.errorMessage && (
-                    <p className="mt-1 text-xs text-error">{item.errorMessage}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <EmptyState label={t("No DM failures or skips.")} />
-          )}
+          <DmFailureList items={data?.dmFailures ?? []} />
         </Section>
 
         <Section title={t("Webhook Failures")}>
-          {data?.webhookFailures.length ? (
-            <div className="space-y-3">
-              {data.webhookFailures.map((event) => (
-                <div key={event.id} className="border-b border-border pb-3 last:border-0">
-                  <p className="text-sm font-semibold text-foreground">
-                    {event.object ?? t("Instagram webhook")}
-                  </p>
-                  <p className="mt-1 text-xs text-error">
-                    {event.errorMessage ?? t("Unknown error")}
-                  </p>
-                  <p className="mt-1 text-xs text-muted">
-                    {formatDate(event.createdAt, locale)}
-                  </p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <EmptyState label={t("No failed webhook events.")} />
-          )}
+          <WebhookFailureList items={data?.webhookFailures ?? []} />
         </Section>
       </div>
 
@@ -598,22 +773,12 @@ export default function DiagnosticsPage() {
       </div>
 
       <Section title={t("Operational Event Timeline")}>
-        {data?.operationalEvents.length ? (
-          <div className="space-y-3">
-            {data.operationalEvents.map((event) => (
-              <div key={event.id} className="grid gap-2 border-b border-border pb-3 last:border-0 sm:grid-cols-[140px_1fr_auto]">
-                <p className="text-xs font-semibold text-muted">{event.source}</p>
-                <p className="min-w-0 break-words text-sm text-foreground">
-                  {eventMessage(event, { t, locale })}
-                </p>
-                <p className="text-xs text-muted">{formatDate(event.createdAt, locale)}</p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState label={t("No operational events recorded.")} />
-        )}
+        <EventTimeline events={data?.operationalEvents ?? []} />
       </Section>
+
+      {data?.demoWorkspaces?.map((demo) => (
+        <DemoWorkspaceSection key={demo.id} demo={demo} />
+      ))}
     </div>
   );
 }

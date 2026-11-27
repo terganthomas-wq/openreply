@@ -17,6 +17,15 @@
 
 export const DEMO_UNAVAILABLE = "Not available in the demo workspace.";
 
+/**
+ * Automatic DMs to comments (private replies) per hour for an account of
+ * the demo workspace (plan S4 amendment E). Meta's limit is shared by every
+ * account of the app, so a reviewer commenting dozens of times could
+ * otherwise pause the live account's DMs. Further comments wait 30 minutes,
+ * up to three times, then they are skipped (lib/utils/rate-limiter.ts).
+ */
+export const DEMO_PRIVATE_REPLIES_PER_HOUR = 10;
+
 /** Whether the signed-in context is the app review's demo workspace. */
 export function isReviewDemo(
   context: { workspace?: { reviewDemo?: boolean | null } | null } | null | undefined

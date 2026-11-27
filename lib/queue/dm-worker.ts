@@ -111,6 +111,7 @@ import {
 } from "@/lib/instagram/provider";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
 import { reserveDMSlot, releaseDMSlot } from "@/lib/utils/rate-limiter";
+import { DEMO_PRIVATE_REPLIES_PER_HOUR } from "@/lib/review-login/demo-access";
 import {
   releaseWorkspaceDMReservation,
   reserveWorkspaceDMSend,
@@ -1313,7 +1314,12 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 
     let rateLimit;
     try {
-      rateLimit = await reserveDMSlot(instagramAccountId, requeueAttempt);
+      // The app review's demo workspace sends at most 10 private replies an
+      // hour (B2, plan S4 amendment E); every other account keeps Meta's 750.
+      // A manual send from the Kommentare page goes through here as well.
+      rateLimit = automation.workspace.reviewDemo
+        ? await reserveDMSlot(instagramAccountId, requeueAttempt, DEMO_PRIVATE_REPLIES_PER_HOUR)
+        : await reserveDMSlot(instagramAccountId, requeueAttempt);
     } catch (error) {
       await releaseWorkspaceDMReservation(
         automation.workspaceId,

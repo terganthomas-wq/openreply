@@ -627,6 +627,83 @@ describe("DM Worker — Full Pipeline", () => {
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
   });
 
+  // B2 (Meta submission plan, part B, S4 amendment E): an account of the app
+  // review's demo workspace sends at most 10 private replies an hour, so a
+  // busy reviewer cannot use up Meta's limit the live account shares. Every
+  // other account keeps Meta's 750 (the reserveDMSlot default).
+  describe("the demo workspace's send cap", () => {
+    const demoAutomation = {
+      ...mockAutomation,
+      workspace: { id: "workspace_123", reviewDemo: true },
+    };
+
+    it("reserves the slot under the demo's cap of 10", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([demoAutomation]);
+      await getProcessor()(createMockJob());
+      expect(mockReserveDMSlot).toHaveBeenCalledExactlyOnceWith("ig_456", 0, 10);
+      expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps Meta's own cap everywhere else", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...mockAutomation, workspace: { id: "workspace_123", reviewDemo: false } },
+      ]);
+      await getProcessor()(createMockJob());
+      expect(mockReserveDMSlot).toHaveBeenCalledExactlyOnceWith("ig_456", 0);
+    });
+
+    it("puts a comment over the cap back for 30 minutes, then skips it, like any rate limit", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([demoAutomation]);
+      mockReserveDMSlot.mockResolvedValue({
+        allowed: false,
+        currentCount: 10,
+        remainingDMs: 0,
+        shouldRequeue: true,
+        requeueDelayMs: 1800000,
+        shouldSkip: false,
+        reserved: false,
+      });
+      await getProcessor()(createMockJob({ ...mockJobData, requeueAttempt: 2 }));
+      expect(mockReserveDMSlot).toHaveBeenCalledWith("ig_456", 2, 10);
+      expect(mockQueueAdd).toHaveBeenCalledWith(
+        "process-comment",
+        expect.objectContaining({ commentId: "comment_555", requeueAttempt: 3 }),
+        expect.objectContaining({ delay: 1800000, jobId: "comment_ig_456_comment_555_retry_3" })
+      );
+      expect(mockSendPrivateReply).not.toHaveBeenCalled();
+
+      mockReserveDMSlot.mockResolvedValue({
+        allowed: false,
+        currentCount: 10,
+        remainingDMs: 0,
+        shouldRequeue: false,
+        requeueDelayMs: 0,
+        shouldSkip: true,
+        reserved: false,
+      });
+      mockQueueAdd.mockClear();
+      await getProcessor()(createMockJob({ ...mockJobData, requeueAttempt: 3 }));
+      expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "SKIPPED_RATE_LIMIT" }) })
+      );
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("holds a manual send from the Kommentare page to the same cap", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(demoAutomation);
+      await getProcessor()(
+        createMockJob({
+          ...mockJobData,
+          source: "MANUAL",
+          forceAutomationId: "auto_789",
+          publicReplyOverride: false,
+        })
+      );
+      expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
+      expect(mockReserveDMSlot).toHaveBeenCalledExactlyOnceWith("ig_456", 0, 10);
+    });
+  });
+
   it("should log FAILED, release usage, and re-throw when private reply sending fails", async () => {
     const error = new RateLimitError("API Error");
     mockSendPrivateReply.mockRejectedValue(error);

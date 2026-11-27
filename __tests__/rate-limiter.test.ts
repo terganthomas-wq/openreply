@@ -105,6 +105,27 @@ describe("reserveDMSlot", () => {
     expect(result.remainingDMs).toBe(139);
   });
 
+  // B2 (plan S4 amendment E): the app review's demo workspace passes its own,
+  // lower cap; the counter and the hour stay the same.
+  it("takes a lower cap for the hour when the caller passes one", async () => {
+    mockEval.mockResolvedValue([0, 10, 0]);
+
+    const result = await reserveDMSlot("account_demo", 1, 10);
+
+    expect(mockEval).toHaveBeenCalledWith(
+      expect.any(String),
+      1,
+      "rate:dm:account_demo",
+      10,
+      3600
+    );
+    expect(result).toMatchObject({
+      allowed: false,
+      shouldRequeue: true,
+      requeueDelayMs: 30 * 60 * 1000,
+    });
+  });
+
   it("should recommend requeue when the atomic reserve is denied", async () => {
     mockEval.mockResolvedValue([0, RATE_LIMIT_MAX, 0]);
 

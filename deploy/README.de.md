@@ -1052,6 +1052,46 @@ Zeit, keine Adresse, keine IP), die Warnung bei vielen Fehlversuchen und
 „Prüfer-Login abgelehnt“, falls die Prüfer-Adresse je in einem anderen
 Arbeitsbereich steckt.
 
+**Nur für dich als Betreiber** (die Adressen in `OPERATOR_EMAILS`, außerhalb
+des Demo-Arbeitsbereichs; andere Leser der Diagnose sehen nichts davon, und
+ohne die Variable kostet es keine Abfrage):
+- Oben „Der Prüfer-Login ist an bis …“, ab 14 Tagen vor dem Ende statt dessen
+  die Warnung, rechtzeitig ein späteres Datum einzutragen.
+- Unten der Abschnitt „Demo-Workspace (App-Prüfung)“: die Konten des
+  Demo-Arbeitsbereichs (Verbindung unterbrochen, keine Button-Tipps, Pause
+  wegen eines Meta-Limits), seine 20 neuesten Ereignisse (Meta-Warnungen,
+  Pausen und Job-Fehler des Demo-Kontos stehen dort), 10 fehlgeschlagene
+  oder übersprungene DMs und 10 Webhook-Fehler.
+
+**E-Mails vor dem Ende.** Der tägliche Cron (`/api/cron/refresh-tokens`,
+05:00 UTC) schickt, solange der Prüfer-Login an ist, 14 und 3 Tage vor
+`REVIEW_LOGIN_UNTIL` je eine E-Mail an `OPERATOR_EMAILS`, ohne die Variable an
+`ALLOWED_EMAILS`: das Datum, was danach passiert (die Prüfer kommen nicht
+mehr hinein, eine laufende Prüfung lehnt Meta ab) und wie du ein späteres
+Datum einträgst. Jede geht pro Enddatum einmal raus (Redis-Schlüssel
+`review-login:expiry-mail:<datum>:<14|3>`, 40 Tage); ein neues Datum bekommt
+wieder beide. Wird der Login erst spät eingeschaltet, kommt nur die
+3-Tage-E-Mail. Antwortet Resend nicht, versucht es der nächste Lauf noch
+einmal. Die Diagnose zeigt jeden Versand, ohne Adresse.
+
+**Höchstens 10 automatische DMs pro Stunde im Demo.** Ein Konto des
+Demo-Arbeitsbereichs schickt höchstens 10 Antworten auf Kommentare pro
+Stunde; dein eigenes Konto behält Metas 750. Weitere Kommentare warten 30
+Minuten, bis zu dreimal, also bis zu 90 Minuten; danach stehen sie als
+„Rate limited“ in den DM-Protokollen. „DM senden“ auf der Seite *Kommentare*
+zählt im Demo mit. Grund: Metas Anfrage-Limit gilt für die ganze App, ein
+Prüfer, der dutzendfach kommentiert, könnte sonst die DMs deines Live-Kontos
+pausieren.
+
+**Meta-Last durch die Prüfer.** Dazu kommen der Posteingang (höchstens 40
+Abrufe pro Stunde und Konto), der Überblick (höchstens 12 Statistik-Abfragen
+alle 6 Stunden), die Seite *Kommentare* (Kommentare 60 Sekunden
+zwischengespeichert) und pro Sweep, also alle 30 Minuten, die Lesezugriffe
+des Demo-Kontos (Verbindungs-Check, Beitragsliste, Kommentare je Beitrag mit
+aktiver Kampagne; geschätzt 2 bis 4). Während Aufnahme und Prüfung schaut
+Claude in deine Diagnose, auch in den Demo-Bereich, und die Prüfanleitung
+bittet um einzelne Test-Kommentare.
+
 **Die Prüfer-Adresse bleibt draußen.** Einladungen an sie werden
 zurückgezogen, nie angenommen; das Team-Menü lehnt sie ab („This address is
 reserved for the app review sign-in.“), ebenso jeden, der Mitglied eines
