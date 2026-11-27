@@ -10,7 +10,11 @@
 //                                    every connected Instagram account unusable.
 //   <folder>/vercel.env              paste into Vercel > Settings > Environment Variables
 //   <folder>/worker.env              copied to the VM as ~/openreply/.env
-import { randomBytes } from "node:crypto";
+//
+// The app review sign-in (REVIEW_LOGIN_*, optional) goes into vercel.env
+// only, its password only as a scrypt hash that stays the same on a rerun
+// while the password does. The plaintext stays in meine-zugangsdaten.env.
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -46,6 +50,13 @@ FACEBOOK_APP_SECRET=
 LEGAL_PRIVACY_URL=
 LEGAL_TERMS_URL=
 LEGAL_DATA_DELETION_URL=
+
+# Optional, nur für Metas App-Prüfung (Prüfer-Login). Alle drei oder keine.
+# Das Passwort steht nur hier; vercel.env bekommt nur seinen Hash. Mindestens 20 Zeichen.
+# REVIEW_LOGIN_UNTIL: letzter gültiger Tag (JJJJ-MM-TT, UTC). Leer = Prüfer-Login aus.
+REVIEW_LOGIN_EMAIL=
+REVIEW_LOGIN_PASSWORD=
+REVIEW_LOGIN_UNTIL=
 `;
 
 const RULES = {
@@ -63,6 +74,60 @@ const RULES = {
 };
 const REQUIRED = ["APP_URL", "LOGIN_EMAIL", "DATABASE_URL", "REDIS_URL", "RESEND_API_KEY"];
 const META = ["META_APP_ID", "META_LOGIN_CONFIG_ID", "FACEBOOK_APP_SECRET"];
+
+// B1, the app review sign-in: the address, the password and the last valid
+// day, all three or none. Only vercel.env gets them, and of the password
+// only its scrypt hash (the format of lib/review-login/password.ts).
+const REVIEW = ["REVIEW_LOGIN_EMAIL", "REVIEW_LOGIN_PASSWORD", "REVIEW_LOGIN_UNTIL"];
+const REVIEW_EMAIL = /^[^@\s,;<>()"']+@[^@\s,;<>()"']+\.[^@\s,;<>()"']+$/;
+const SCRYPT = { N: 32768, r: 8, p: 1 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function hashReviewPassword(password) {
+  const salt = randomBytes(16);
+  const key = scryptSync(password, salt, 32, { ...SCRYPT, maxmem: 256 * SCRYPT.N * SCRYPT.r });
+  return `scrypt:${SCRYPT.N}:${SCRYPT.r}:${SCRYPT.p}:${salt.toString("base64url")}:${key.toString("base64url")}`;
+}
+
+// Whether an earlier hash still belongs to the password: then it stays, and
+// vercel.env does not change on a rerun.
+function reviewHashMatches(password, hash) {
+  const match = /^scrypt:(\d+):8:1:([A-Za-z0-9_-]+):([A-Za-z0-9_-]+)$/.exec(hash ?? "");
+  if (!match || ![16384, 32768, 65536].includes(Number(match[1]))) return false;
+  const N = Number(match[1]);
+  const salt = Buffer.from(match[2], "base64url");
+  const key = Buffer.from(match[3], "base64url");
+  if (salt.length !== 16 || key.length !== 32) return false;
+  const derived = scryptSync(password, salt, 32, { N, r: 8, p: 1, maxmem: 256 * N * 8 });
+  return timingSafeEqual(derived, key);
+}
+
+// The app review sign-in as entered: off, set, or why it cannot be used.
+function reviewLogin(values) {
+  const set = REVIEW.filter((key) => values[key]);
+  if (set.length === 0) return { state: "off" };
+  if (set.length < REVIEW.length) return { state: "partial" };
+  const email = values.REVIEW_LOGIN_EMAIL.toLowerCase();
+  const loginAddresses = (values.LOGIN_EMAIL ?? "").toLowerCase().split(",").map((a) => a.trim());
+  if (!REVIEW_EMAIL.test(email)) return { state: "invalid", hint: "REVIEW_LOGIN_EMAIL ist keine E-Mail-Adresse" };
+  if (loginAddresses.includes(email)) {
+    return { state: "invalid", hint: "REVIEW_LOGIN_EMAIL darf nicht deine Login-Adresse (LOGIN_EMAIL) sein" };
+  }
+  const password = values.REVIEW_LOGIN_PASSWORD;
+  if (password.length < 20) return { state: "invalid", hint: "REVIEW_LOGIN_PASSWORD ist zu kurz (mindestens 20 Zeichen)" };
+  if (password.length > 256) return { state: "invalid", hint: "REVIEW_LOGIN_PASSWORD ist zu lang (höchstens 256 Zeichen)" };
+  const until = values.REVIEW_LOGIN_UNTIL;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until);
+  const start = day ? Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : NaN;
+  const real = day && new Date(start).toISOString().slice(0, 10) === until;
+  if (!real) return { state: "invalid", hint: "REVIEW_LOGIN_UNTIL ist kein Datum (JJJJ-MM-TT)" };
+  const now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (start - today > 366 * DAY_MS) {
+    return { state: "invalid", hint: "REVIEW_LOGIN_UNTIL liegt mehr als 366 Tage in der Zukunft" };
+  }
+  return { state: start < today ? "expired" : "on", email, password, until };
+}
 
 function parse(file) {
   const out = {};
@@ -140,6 +205,16 @@ const usable = (k) => status[k]?.startsWith("ok");
 console.log("\nStatus (Werte werden nie angezeigt):");
 for (const [key, s] of Object.entries(status)) console.log(`  ${s.startsWith("ok") ? "✓" : s === "leer" ? "·" : "✗"} ${key.padEnd(24)} ${s}`);
 console.log(`  ✓ ${"interne Schlüssel".padEnd(24)} ${created ? `${created} neu erzeugt` : "vorhanden"}`);
+// Never the password or its hash: only whether the sign-in is on.
+const review = reviewLogin(u);
+const reviewLine = {
+  off: "· Prüfer-Login aus",
+  partial: "✗ Prüfer-Login nur teilweise eingetragen",
+  invalid: `✗ Prüfer-Login: ${review.hint}`,
+  expired: "· Prüfer-Login abgelaufen: Prüfer-Login ist aus",
+  on: `✓ Prüfer-Login an bis ${review.until}`,
+}[review.state];
+console.log(`  ${reviewLine}`);
 
 const missing = REQUIRED.filter((k) => !usable(k));
 if (missing.length) {
@@ -150,6 +225,22 @@ if (metaSet > 0 && metaSet < META.length) {
   console.log("\nMeta-Werte nur teilweise eingetragen: Bitte alle drei oder keinen.");
   process.exit(2);
 }
+if (review.state === "partial") {
+  console.log("\nPrüfer-Login nur teilweise eingetragen: Bitte alle drei oder keinen. Keine Ausgabedateien geschrieben.");
+  process.exit(2);
+}
+if (review.state === "invalid") {
+  console.log(`\nPrüfer-Login: ${review.hint}. Keine Ausgabedateien geschrieben.`);
+  process.exit(2);
+}
+// The hash of the earlier run stays while the password is the same.
+const previousVercel = parse(path.join(dir, "vercel.env"));
+const reviewHash =
+  review.password === undefined
+    ? undefined
+    : reviewHashMatches(review.password, previousVercel.REVIEW_LOGIN_PASSWORD_HASH)
+      ? previousVercel.REVIEW_LOGIN_PASSWORD_HASH
+      : hashReviewPassword(review.password);
 const pick = (k) => (usable(k) ? u[k] : undefined);
 // Resend's shared test sender: without a domain of your own it delivers only
 // to the address of the Resend account itself, which is LOGIN_EMAIL. Only the
@@ -168,6 +259,13 @@ write(path.join(dir, "vercel.env"), [
   ["RESEND_API_KEY", u.RESEND_API_KEY],
   ["EMAIL_FROM", EMAIL_ADDRESS],
   ["ALLOWED_EMAILS", u.LOGIN_EMAIL],
+  // The operators: they get the e-mails about the app review's demo
+  // workspace (B2) and see it in Diagnostics.
+  ["OPERATOR_EMAILS", u.LOGIN_EMAIL],
+  // B1: the app review sign-in; of the password only its hash.
+  ["REVIEW_LOGIN_EMAIL", review.email],
+  ["REVIEW_LOGIN_PASSWORD_HASH", reviewHash],
+  ["REVIEW_LOGIN_UNTIL", review.until],
   ["META_GRAPH_API_VERSION", "v25.0"],
   ["META_APP_ID", pick("META_APP_ID")],
   ["META_LOGIN_CONFIG_ID", pick("META_LOGIN_CONFIG_ID")],
@@ -198,6 +296,9 @@ write(path.join(dir, "worker.env"), [
   ["RESEND_API_KEY", u.RESEND_API_KEY],
   ["EMAIL_FROM", EMAIL_ADDRESS],
   ["DEFAULT_LOCALE", "de"],
+  // B2: the e-mails about the app review's demo workspace go to the
+  // operators, never to the reviewer address that owns it.
+  ["OPERATOR_EMAILS", u.LOGIN_EMAIL],
   ["META_GRAPH_API_VERSION", "v25.0"],
   // Neon Free sleeps after 5 idle minutes and allows 100 CU-hours a month.
   // The default 5-minute sweep would keep it awake around the clock.

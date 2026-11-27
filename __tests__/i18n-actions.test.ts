@@ -5,7 +5,7 @@ vi.mock("next/headers", () => ({ cookies: async () => store }));
 
 import { setLocale } from "../lib/i18n/actions";
 import { getI18n } from "../lib/i18n/server";
-import { LOCALE_COOKIE } from "../lib/i18n";
+import { LOCALE_COOKIE, localeCookieOptions } from "../lib/i18n";
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllEnvs());
@@ -106,6 +106,17 @@ describe("language preference", () => {
       "en",
       expect.objectContaining({ secure: false }),
     );
+  });
+
+  // B2: the proxy's /login?lang= and the reviewer sign-in set the cookie
+  // with the same helper.
+  it("writes the options of the shared helper", async () => {
+    for (const env of ["production", "development"]) {
+      vi.stubEnv("NODE_ENV", env);
+      store.set.mockClear();
+      await setLocale("ru");
+      expect(store.set).toHaveBeenCalledExactlyOnceWith(LOCALE_COOKIE, "ru", localeCookieOptions());
+    }
   });
 
   it("rejects an unsupported locale without writing cookies", async () => {

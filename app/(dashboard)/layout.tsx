@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { getI18n } from "@/lib/i18n/server";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import DashboardShell from "@/components/dashboard-shell";
 import { auth } from "@/lib/auth";
@@ -8,6 +9,7 @@ import { PRODUCT_NAME } from "@/lib/brand";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser } from "@/lib/workspace";
 import { canManageWorkspace } from "@/lib/workspace-access";
+import { isReviewToken, SESSION_COOKIE_NAMES } from "@/lib/review-login/cookies";
 import {
   connectionIncidentOf,
   type ConnectionIncident,
@@ -29,7 +31,16 @@ export default async function DashboardLayout({
   const session = await auth();
 
   if (!session?.user?.id) {
-    redirect("/login");
+    // B1: a reviewer session ends while its cookie stays in the browser, and
+    // /login with a session cookie leads back here. /session-ended clears
+    // that cookie (a layout cannot). Only a cookie of the reviewer sign-in
+    // goes there: any other cookie without a session goes to /login as
+    // before, so a database error never clears the operator's cookie.
+    const cookieStore = await cookies();
+    const reviewer = SESSION_COOKIE_NAMES.some((name) =>
+      isReviewToken(cookieStore.get(name)?.value)
+    );
+    redirect(reviewer ? "/session-ended" : "/login");
   }
 
   const workspace = await ensureWorkspaceForUser(
@@ -80,6 +91,7 @@ export default async function DashboardLayout({
         instagramUsername={accounts[0]?.username ?? null}
         instagramAccountCount={accounts.length}
         canManage={canManageWorkspace(membership?.role ?? "OWNER")}
+        demo={workspace.reviewDemo}
         connectionIncidents={connectionIncidents}
         messagingSilences={messagingSilences}
       >

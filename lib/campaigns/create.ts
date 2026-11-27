@@ -213,7 +213,7 @@ export async function createCampaign(
  * can read them; else the built-in set, written once into a column that is
  * still NULL so it never replaces defaults someone saved meanwhile; else
  * none. A service key has no interface language, so the built-in set is the
- * installation's (DEFAULT_LOCALE, else English, which has none).
+ * installation's (DEFAULT_LOCALE, else English).
  */
 async function workspaceMessageDefaults(
   workspaceId: string

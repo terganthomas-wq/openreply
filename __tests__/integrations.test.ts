@@ -406,7 +406,8 @@ describe("creating campaigns (campaigns:write)", () => {
   });
 
   it("needs the texts in the body where the installation's language has no built-in set", async () => {
-    vi.stubEnv("DEFAULT_LOCALE", undefined);
+    // English has one since B2; Brazilian Portuguese has none.
+    vi.stubEnv("DEFAULT_LOCALE", "pt-BR");
     state.workspaces.findUnique.mockResolvedValue({ id: "workspace", messageDefaults: null });
     const missing = await restCreate(post(reel));
     expect(missing.status).toBe(400);

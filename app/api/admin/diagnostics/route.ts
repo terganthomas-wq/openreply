@@ -14,6 +14,7 @@ import {
   messagingSilenceReports,
 } from "@/lib/instagram/messaging-silence-incident";
 import { getWorkerAlerts, getWorkerHealth } from "@/lib/ops/worker-health";
+import { demoUnavailableResponse, isReviewDemo } from "@/lib/review-login/demo-access";
 import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-access";
 
 export const runtime = "nodejs";
@@ -28,6 +29,9 @@ export async function GET() {
       { status: 401 }
     );
   }
+  // B1: Diagnostics shows instance-wide data (worker alerts, events of no
+  // workspace), which the app review's demo workspace must not see.
+  if (isReviewDemo(context)) return demoUnavailableResponse();
   const { workspaceId } = context;
 
   // Service keys that need a new one: expiring within 14 days, or expired

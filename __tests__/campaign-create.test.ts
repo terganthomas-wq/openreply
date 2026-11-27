@@ -449,7 +449,7 @@ describe("campaignDefaultsFor", () => {
     expect(await campaignDefaultsFor("workspace_123")).toEqual(german.campaign);
   });
 
-  it.each([undefined, "en", "pt-BR"])(
+  it.each(["pt-BR", "ru", "zh-TW"])(
     "gives nothing and writes nothing in a language without a built-in set (%s)",
     async (locale) => {
       vi.stubEnv("DEFAULT_LOCALE", locale);
@@ -457,6 +457,31 @@ describe("campaignDefaultsFor", () => {
 
       expect(await campaignDefaultsFor("workspace_123")).toEqual({});
       expect(mockPrisma.workspace.updateMany).not.toHaveBeenCalled();
+    }
+  );
+
+  // B2: English has a built-in set (the app review's demo workspace), and an
+  // unset DEFAULT_LOCALE means English.
+  it.each([undefined, "en"])(
+    "seeds the English set where the installation's language is English (%s)",
+    async (locale) => {
+      vi.stubEnv("DEFAULT_LOCALE", locale);
+      const english = builtInMessageDefaults("en") as MessageDefaults;
+      mockPrisma.workspace.findUnique.mockResolvedValue({ messageDefaults: null });
+      mockPrisma.workspace.updateMany.mockResolvedValue({ count: 1 });
+
+      const defaults = await campaignDefaultsFor("workspace_123");
+
+      expect(defaults).toMatchObject({
+        openingDmEnabled: true,
+        requireFollow: false,
+        offersEnabled: false,
+        dmMessage: english.campaign.dmMessage,
+      });
+      expect(mockPrisma.workspace.updateMany).toHaveBeenCalledWith({
+        where: { id: "workspace_123", messageDefaults: { equals: Prisma.DbNull } },
+        data: { messageDefaults: english },
+      });
     }
   );
 

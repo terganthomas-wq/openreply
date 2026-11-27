@@ -231,6 +231,23 @@ function eventMessage(
             }
           )
         : event.message;
+    // B1: the app review sign-in; never an address or IP in the event.
+    case "review-login":
+      switch (detail.outcome) {
+        case "signed-in":
+          return t("App review sign-in: someone signed in.");
+        case "many-failures":
+          return detail.count === null
+            ? event.message
+            : t("App review sign-in: {count} failed attempts within one hour.", {
+                count: detail.count,
+              });
+        case "blocked":
+          return t(
+            "App review sign-in refused: the reviewer address belongs to another workspace."
+          );
+      }
+      return event.message;
     default:
       return event.message;
   }

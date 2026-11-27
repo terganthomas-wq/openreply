@@ -1,0 +1,33 @@
+/**
+ * B1 (Meta submission plan, part B): what the app review's demo workspace
+ * cannot use. Diagnostics shows instance-wide data (worker alerts, events of
+ * every workspace without one), API & MCP hands out service keys, and team
+ * management and Zernio could add people or accounts. Their pages say
+ * DEMO_UNAVAILABLE, their APIs answer 403 with it, and the menu leaves the
+ * pages out.
+ *
+ * Keyed on the workspace's reviewDemo flag, which the workspace context
+ * already loads (lib/workspace-access.ts): no query. The reviewer's only
+ * workspace is the demo workspace, so "the reviewer" and "the demo
+ * workspace" are the same, also when the operator signs in as the reviewer
+ * to prepare the demo.
+ *
+ * Client-safe: no imports.
+ */
+
+export const DEMO_UNAVAILABLE = "Not available in the demo workspace.";
+
+/** Whether the signed-in context is the app review's demo workspace. */
+export function isReviewDemo(
+  context: { workspace?: { reviewDemo?: boolean | null } | null } | null | undefined
+): boolean {
+  return context?.workspace?.reviewDemo === true;
+}
+
+/** The 403 of an API the demo workspace cannot use. */
+export function demoUnavailableResponse(): Response {
+  return Response.json(
+    { success: false, error: DEMO_UNAVAILABLE },
+    { status: 403, headers: { "Cache-Control": "no-store" } }
+  );
+}

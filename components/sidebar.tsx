@@ -16,6 +16,8 @@ import { usePathname } from "next/navigation";
 
 // managersOnly: pages that only owners and admins can use; members do not
 // see them in the menu (the page itself says so if they open it).
+// hiddenInDemo: pages the app review's demo workspace cannot use (B1,
+// lib/review-login/demo-access.ts); their pages and APIs refuse it too.
 const navItems = [
   { label: "Dashboard", href: "/dashboard" },
   { label: "Overview", href: "/overview" },
@@ -27,18 +29,24 @@ const navItems = [
   { label: "Contacts", href: "/contacts" },
   { label: "DM Logs", href: "/logs" },
   { label: "Settings", href: "/settings" },
-  { label: "API & MCP", href: "/integrations" },
-  { label: "Diagnostics", href: "/diagnostics" },
+  { label: "API & MCP", href: "/integrations", hiddenInDemo: true },
+  { label: "Diagnostics", href: "/diagnostics", hiddenInDemo: true },
 ] as const satisfies readonly {
   label: StaticMessageKey;
   href: string;
   managersOnly?: boolean;
+  hiddenInDemo?: boolean;
 }[];
 
-/** The menu for this reader: without the owner-and-admin pages for members. */
-export function navItemsFor(canManage: boolean) {
+/**
+ * The menu for this reader: without the owner-and-admin pages for members,
+ * and without Diagnostics and API & MCP in the app review's demo workspace.
+ */
+export function navItemsFor(canManage: boolean, demo = false) {
   return navItems.filter(
-    (item) => canManage || !("managersOnly" in item && item.managersOnly)
+    (item) =>
+      (canManage || !("managersOnly" in item && item.managersOnly)) &&
+      !(demo && "hiddenInDemo" in item && item.hiddenInDemo)
   );
 }
 
@@ -48,6 +56,8 @@ interface SidebarProps {
   workspaceName: string;
   /** Owner or admin of the workspace. */
   canManage: boolean;
+  /** The app review's demo workspace (B1). */
+  demo?: boolean;
 }
 
 export default function Sidebar({
@@ -55,6 +65,7 @@ export default function Sidebar({
   onClose,
   workspaceName,
   canManage,
+  demo = false,
 }: SidebarProps) {
   const { t } = useI18n();
   const pathname = usePathname();
@@ -90,7 +101,7 @@ export default function Sidebar({
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItemsFor(canManage).map((item) => {
+          {navItemsFor(canManage, demo).map((item) => {
             const isActive =
               pathname === item.href || pathname.startsWith(item.href + "/");
             return (

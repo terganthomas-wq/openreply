@@ -39,6 +39,8 @@ interface SettingsData {
 
 interface WorkspaceMembersData {
   currentUserRole: "OWNER" | "ADMIN" | "MEMBER";
+  // B1: the app review's demo workspace: its members only, no invitations.
+  demo?: boolean;
   members: Array<{
     id: string;
     role: "OWNER" | "ADMIN" | "MEMBER";
@@ -118,7 +120,12 @@ export default function SettingsPage() {
       setMembersData(payload.data);
       setInviteEmail("");
     } else {
-      setMemberError(payload.error ?? t("Could not invite member"));
+      // B1: the one refusal with a text of its own in every language.
+      setMemberError(
+        payload.error === "This address is reserved for the app review sign-in."
+          ? t("This address is reserved for the app review sign-in.")
+          : payload.error ?? t("Could not invite member")
+      );
     }
     setBusy(null);
   }
@@ -296,7 +303,7 @@ export default function SettingsPage() {
           ))}
         </div>
 
-        {membersData?.invitations.length ? (
+        {membersData?.invitations.length && !membersData.demo ? (
           <div className="mt-6 border-t border-border pt-4">
             <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
               {t("Pending invites")}
@@ -340,7 +347,7 @@ export default function SettingsPage() {
           </div>
         ) : null}
 
-        {canManageMembers && (
+        {canManageMembers && !membersData?.demo && (
           <form
             onSubmit={inviteMember}
             className="mt-6 grid gap-3 border-t border-border pt-4 sm:grid-cols-[1fr_140px_auto]"

@@ -1,16 +1,11 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { isLocale, LOCALE_COOKIE } from "./index";
+import { isLocale, LOCALE_COOKIE, localeCookieOptions } from "./locale";
 
 export async function setLocale(value: string) {
   if (!isLocale(value)) throw new Error("Unsupported locale");
   const cookieStore = await cookies();
-  cookieStore.set(LOCALE_COOKIE, value, {
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-    sameSite: "lax",
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-  });
+  // The same options as the proxy's /login?lang= and the reviewer sign-in.
+  cookieStore.set(LOCALE_COOKIE, value, localeCookieOptions());
 }

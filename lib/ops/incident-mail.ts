@@ -5,7 +5,11 @@
  * when a warning is due, and how one is claimed before it is sent.
  *
  * - Who: every owner and admin of the workspace, by their User e-mail
- *   (incidentMailRecipients). Members never get one.
+ *   (incidentMailRecipients). Members never get one. The app review's demo
+ *   workspace (B2) is owned by the reviewer address, which no mailbox
+ *   receives: its e-mails go to the installation's operators
+ *   (OPERATOR_EMAILS, lib/ops/operators.ts) instead, and to nobody while that
+ *   is unset.
  * - When: the alert when an incident opens and one reminder 24 hours later,
  *   at most one warning per 24 hours per account and kind of incident, across
  *   incidents. A new incident after an all-clear gets its alert at once, but
@@ -29,6 +33,7 @@ import {
   type MailResult,
   type MailTransport,
 } from "@/lib/ops/mail";
+import { operatorEmails } from "@/lib/ops/operators";
 import { logWorkerEvent } from "@/lib/queue/send-helpers";
 
 /**
@@ -96,12 +101,17 @@ export function incidentAlertDue(
  * e-mail. The workspace's owner counts as one without a membership row, as
  * everywhere (lib/workspace-access.ts). Members never get them. Each address
  * once, in no particular order beyond the owner first.
+ *
+ * The app review's demo workspace (B2) gets the operators' addresses
+ * (OPERATOR_EMAILS) instead, never its owner's or members': that is the
+ * reviewer address. Without the variable it gets none.
  */
 export async function incidentMailRecipients(workspaceId: string): Promise<string[]> {
   const [workspace, managers] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: workspaceId },
       select: {
+        reviewDemo: true,
         owner: {
           select: {
             email: true,
@@ -116,6 +126,8 @@ export async function incidentMailRecipients(workspaceId: string): Promise<strin
       select: { user: { select: { email: true } } },
     }),
   ]);
+
+  if (workspace?.reviewDemo) return operatorEmails().slice(0, MAX_RECIPIENTS);
 
   const owner = workspace?.owner;
   const ownerRole = owner?.workspaceMembers[0]?.role ?? "OWNER";
@@ -196,7 +208,7 @@ export async function sendIncidentMail(mail: IncidentMail): Promise<IncidentMail
       await logWorkerEvent({
         workspaceId: account.workspaceId,
         level: "WARNING",
-        message: `${mail.noRecipientsLabel} for @${account.username} not sent: the workspace has no owner or admin with an e-mail address`,
+        message: `${mail.noRecipientsLabel} for @${account.username} not sent: the workspace has no owner or admin with an e-mail address, or, for the app review's demo workspace, OPERATOR_EMAILS is not set`,
       });
     }
     return "no-recipients";

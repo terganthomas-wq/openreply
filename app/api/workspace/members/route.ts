@@ -11,6 +11,23 @@ import {
   canManageWorkspace,
   getCurrentWorkspaceContext,
 } from "@/lib/workspace-access";
+import { configuredReviewEmail } from "@/lib/review-login/config";
+import { demoUnavailableResponse, isReviewDemo } from "@/lib/review-login/demo-access";
+
+// B1: the app review sign-in's address only ever belongs to its own demo
+// workspace (lib/review-login/demo-workspace.ts).
+const RESERVED_FOR_REVIEW = "This address is reserved for the app review sign-in.";
+
+// Whether the address is the reviewer's: the configured one, or a user who
+// belongs to a demo workspace, also while the review sign-in is off.
+async function reservedForReview(email: string): Promise<boolean> {
+  if (email === configuredReviewEmail()) return true;
+  const demoMembership = await prisma.workspaceMember.findFirst({
+    where: { user: { email }, workspace: { reviewDemo: true } },
+    select: { id: true },
+  });
+  return demoMembership !== null;
+}
 
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -29,7 +46,8 @@ const deleteSchema = z.object({
 
 async function getMemberPayload(
   workspaceId: string,
-  currentUserRole?: "OWNER" | "ADMIN" | "MEMBER"
+  currentUserRole?: "OWNER" | "ADMIN" | "MEMBER",
+  demo = false
 ) {
   const [members, invitations] = await Promise.all([
     prisma.workspaceMember.findMany({
@@ -64,6 +82,9 @@ async function getMemberPayload(
 
   return {
     ...(currentUserRole ? { currentUserRole } : {}),
+    // The demo workspace's Team section shows its members only: no invite
+    // form, no invitations (B1).
+    ...(demo ? { demo: true } : {}),
     members,
     invitations: invitations.map((invitation) => ({
       ...invitation,
@@ -84,7 +105,11 @@ export async function GET() {
   return NextResponse.json({
     success: true,
     data: {
-      ...(await getMemberPayload(context.workspaceId, context.role)),
+      ...(await getMemberPayload(
+        context.workspaceId,
+        context.role,
+        isReviewDemo(context)
+      )),
     },
   });
 }
@@ -103,6 +128,7 @@ export async function POST(request: NextRequest) {
       { status: 403 }
     );
   }
+  if (isReviewDemo(context)) return demoUnavailableResponse();
 
   const body = await request.json();
   const parsed = inviteSchema.safeParse(body);
@@ -114,6 +140,12 @@ export async function POST(request: NextRequest) {
   }
 
   const email = normalizeInvitationEmail(parsed.data.email);
+  if (await reservedForReview(email)) {
+    return NextResponse.json(
+      { success: false, error: RESERVED_FOR_REVIEW },
+      { status: 400 }
+    );
+  }
   const existingUser = await prisma.user.findUnique({
     where: { email },
     select: { id: true },
@@ -182,6 +214,7 @@ export async function PATCH(request: NextRequest) {
       { status: 403 }
     );
   }
+  if (isReviewDemo(context)) return demoUnavailableResponse();
 
   const parsed = updateMemberSchema.safeParse(await request.json());
   if (!parsed.success) {
@@ -226,6 +259,7 @@ export async function DELETE(request: NextRequest) {
       { status: 403 }
     );
   }
+  if (isReviewDemo(context)) return demoUnavailableResponse();
 
   const parsed = deleteSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success || (!parsed.data.memberId && !parsed.data.invitationId)) {

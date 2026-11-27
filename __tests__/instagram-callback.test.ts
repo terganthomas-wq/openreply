@@ -35,6 +35,7 @@ vi.mock("@/lib/meta/oauth", () => ({
 }));
 
 import { GET } from "../app/api/instagram/callback/route";
+import { canConnectInstagramAccount } from "@/lib/instagram-accounts";
 
 const fetchMock = vi.fn();
 function respond(body: unknown) {
@@ -281,6 +282,41 @@ describe("Instagram OAuth callback", () => {
       expect(mockPrisma.instagramAccount.updateMany).not.toHaveBeenCalled();
       expect(mockQueueAdd).not.toHaveBeenCalled();
     });
+  });
+
+  // B2: the app review's demo workspace connects through the same callback.
+  // Its token may list an account of another workspace (the operator's live
+  // account, if the wrong one is picked in Meta's window): that row is never
+  // updated or subscribed from the demo workspace.
+  it("never touches another workspace's account from the demo workspace", async () => {
+    vi.stubEnv("META_LOGIN_CONFIG_ID", "config");
+    vi.stubEnv("META_APP_ID", "app");
+    vi.stubEnv("FACEBOOK_APP_SECRET", "secret");
+    const real = await vi.importActual<typeof import("../lib/instagram-accounts")>(
+      "../lib/instagram-accounts"
+    );
+    vi.mocked(canConnectInstagramAccount).mockImplementationOnce(real.canConnectInstagramAccount);
+    // The state names the demo workspace ("workspace"); the live account
+    // belongs to another one.
+    mockPrisma.instagramAccount.findUnique.mockImplementation(async ({ where }) =>
+      where.instagramId === "ig_live"
+        ? { id: "live_row", workspaceId: "live_workspace", provider: "META" }
+        : null
+    );
+    mockExchange.mockResolvedValue({ accessToken: "suat", userId: "" });
+    respond({ data: { expires_at: 0 } });
+    respond({ data: [{ id: "ig_live" }] });
+    respond({ id: "ig_live", username: "live" });
+
+    const response = await callback();
+
+    expect(response.headers.get("location")).toBe(
+      "https://app.test/settings?instagram=already_connected"
+    );
+    expect(mockPrisma.instagramAccount.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.instagramAccount.create).not.toHaveBeenCalled();
+    expect(urls().some((url) => url.includes("subscribed_apps"))).toBe(false);
+    expect(mockQueueAdd).not.toHaveBeenCalled();
   });
 
   it("explains a Unified login that granted no Instagram account", async () => {

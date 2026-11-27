@@ -77,6 +77,13 @@ connection cannot loop alert, all-clear, alert. German when
 `DEFAULT_LOCALE=de` (times in Europe/Berlin), English otherwise (times in
 UTC). Plain text and simple HTML, no tracking, no secrets.
 
+The app review's demo workspace ([review-login.md](review-login.md)) is owned
+by the reviewer address, which no mailbox receives. Its e-mails, these and
+those about missing button taps below, go to the installation's operators
+(`OPERATOR_EMAILS`, set for the worker) instead, never to its owner or
+members. Without `OPERATOR_EMAILS` they go to nobody, and Diagnostics shows
+one WARNING per process that the e-mail found no recipient.
+
 The worker sends it through Resend's HTTP API (`RESEND_API_KEY`,
 `EMAIL_FROM`), or through SMTP when `EMAIL_SERVER` is set, as the sign-in
 e-mails do. Every e-mail names the product, `PRODUCT_NAME` in `lib/brand.ts`,

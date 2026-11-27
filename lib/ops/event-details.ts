@@ -2,8 +2,9 @@
  * Operational events that Diagnostics shows in the reader's language.
  *
  * Events are stored with an English message. The ones about Meta's request
- * limits, about a lost Instagram connection (A1) and about missing messaging
- * events (A2) also carry what a translation needs in their payload (`kind` and the values), so Diagnostics
+ * limits, about a lost Instagram connection (A1), about missing messaging
+ * events (A2) and about the app review sign-in (B1) also carry what a
+ * translation needs in their payload (`kind` and the values), so Diagnostics
  * can say "paused until 14:05" in the reader's language and time zone rather
  * than in the worker's UTC. Only these values leave the server, never the
  * rest of a payload.
@@ -39,6 +40,12 @@ export const MESSAGING_ALERT_EVENT = "messaging-alert";
 export const MESSAGING_ALL_CLEAR_EVENT = "messaging-all-clear";
 /** A2: the search for lost taps after a silence finished (lib/instagram/lost-tap-search.ts). */
 export const MESSAGING_TAP_SEARCH_EVENT = "messaging-tap-search";
+/** B1: the app review sign-in (lib/review-login/sign-in.ts, session-guard.ts). */
+export const REVIEW_LOGIN_EVENT = "review-login";
+
+/** What Diagnostics translates of a review sign-in event; other outcomes keep their message. */
+export const REVIEW_LOGIN_OUTCOMES = ["signed-in", "many-failures", "blocked"] as const;
+export type ReviewLoginEventOutcome = (typeof REVIEW_LOGIN_OUTCOMES)[number];
 
 export type EventDetail =
   | { kind: typeof META_PAUSE_EVENT; resumeAt: string; account: string | null }
@@ -75,6 +82,12 @@ export type EventDetail =
       continued: number;
       listed: number;
       noTap: number;
+    }
+  | {
+      kind: typeof REVIEW_LOGIN_EVENT;
+      outcome: ReviewLoginEventOutcome;
+      /** many-failures: how many failed attempts in the hour. */
+      count: number | null;
     };
 
 function text(value: unknown): string | null {
@@ -159,6 +172,14 @@ export function eventDetail(payload: unknown): EventDetail | null {
             noTap: p.noTap,
           }
         : null;
+    case REVIEW_LOGIN_EVENT: {
+      const outcome = REVIEW_LOGIN_OUTCOMES.find((value) => value === p.outcome);
+      if (!outcome) return null;
+      if (outcome === "many-failures") {
+        return isCount(p.count) ? { kind: REVIEW_LOGIN_EVENT, outcome, count: p.count } : null;
+      }
+      return { kind: REVIEW_LOGIN_EVENT, outcome, count: null };
+    }
     default:
       return null;
   }

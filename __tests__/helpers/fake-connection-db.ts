@@ -295,7 +295,8 @@ export class FakeConnectionDb {
   accounts: FakeAccount[] = [];
   events: FakeEvent[] = [];
   users: { id: string; email: string | null }[] = [];
-  workspaces: { id: string; ownerId: string }[] = [];
+  /** reviewDemo: the app review's demo workspace (B2). */
+  workspaces: { id: string; ownerId: string; reviewDemo?: boolean }[] = [];
   members: {
     workspaceId: string;
     userId: string;
@@ -379,6 +380,7 @@ export class FakeConnectionDb {
         if (!workspace) return null;
         const owner = this.users.find((user) => user.id === workspace.ownerId);
         return {
+          reviewDemo: workspace.reviewDemo ?? false,
           owner: owner
             ? {
                 email: owner.email,

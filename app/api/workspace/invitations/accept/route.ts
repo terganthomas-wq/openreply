@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { normalizeInvitationEmail } from "@/lib/workspace-invitations";
+import { isReviewEmail } from "@/lib/review-login/config";
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -9,6 +10,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { success: false, error: "Sign in with the invited email first" },
       { status: 401 }
+    );
+  }
+
+  // B1: the app review sign-in's address belongs to its demo workspace only.
+  if (isReviewEmail(session.user.email)) {
+    return NextResponse.json(
+      { success: false, error: "This address is reserved for the app review sign-in." },
+      { status: 403 }
     );
   }
 

@@ -737,6 +737,11 @@ node deploy/make-env.mjs <ordner>
   Deutsch, bis jemand im Sprachmenü eine andere Sprache wählt. Fehlt die
   Variable in Vercel (Projekt von vor dieser Änderung), bleibt die Oberfläche
   englisch: ergänzen und neu deployen.
+- Beide Dateien enthalten `OPERATOR_EMAILS` (deine Login-Adresse): wer die
+  E-Mails zum Demo-Arbeitsbereich der App-Prüfung bekommt. Optional, nur für
+  die App-Prüfung: `REVIEW_LOGIN_*` (siehe *Prüfer-Login*). Das Passwort
+  bleibt in `meine-zugangsdaten.env`, `vercel.env` bekommt nur seinen Hash,
+  `worker.env` nichts davon.
 
 ## Kartenbilder hochladen (Vercel Blob)
 
@@ -953,6 +958,126 @@ lässt sich im Editor unter *Tags* ändern. Bestätigungen im Chat schickt erst
 der aktualisierte Worker (siehe *Updates*); ein älterer verwirft sie, Tag und
 Funnel zählen trotzdem. Deshalb die Rückmeldung erst einschalten, wenn auch
 der Worker aktualisiert ist.
+
+## Prüfer-Login (Meta-App-Prüfung)
+
+Metas Prüfer können keinen Login-Link per E-Mail empfangen. Für die
+App-Prüfung gibt es deshalb eine Anmeldung mit Passwort für **genau eine**
+Prüfer-Adresse. Sie ist aus, solange nichts eingetragen ist, und nur
+während der Prüfung an. Ihr Code steht in `lib/review-login/`.
+
+**Was die Prüfer sehen.** Die erste Anmeldung legt einen eigenen
+Arbeitsbereich an, „Demo workspace“ (`Workspace.reviewDemo = true`). Er
+gehört der Prüfer-Adresse, ist ihr einziger und startet mit den englischen
+Standardtexten (ohne Folgen-Bitte und ohne Angebote, mit Fragen-Filter).
+Die ganze Oberfläche ist für die Prüfer auf Englisch (sie können die Sprache
+selbst umstellen). Posteingang, Kommentare, Kampagnen, Angebote, Kontakte,
+DM-Protokolle, Überblick und Einstellungen funktionieren wie bei dir, aber
+nur mit den Daten des Demo-Arbeitsbereichs. **Diagnose** und **API & MCP**
+fehlen im Menü, ihre Seiten zeigen „Not available in the demo workspace“,
+und ihre Schnittstellen antworten mit `403`, ebenso Team-Verwaltung und
+Zernio. Die Diagnose zeigt Daten der ganzen Installation, deshalb sieht der
+Demo-Arbeitsbereich sie nie.
+
+**Einschalten** (erst kurz vor dem Video, Teil C, jeder Schritt mit
+Thomas' Go):
+
+1. Thomas erzeugt im Passwort-Manager ein Passwort mit mindestens 20
+   zufälligen Zeichen und trägt drei Zeilen selbst in
+   `meine-zugangsdaten.env` ein: `REVIEW_LOGIN_EMAIL` (eine Adresse, die
+   nicht `LOGIN_EMAIL` ist; sie braucht kein Postfach, die App schreibt ihr
+   nie), `REVIEW_LOGIN_PASSWORD` und `REVIEW_LOGIN_UNTIL` (letzter gültiger
+   Tag, `JJJJ-MM-TT`; geplantes Einreichen plus 10 Wochen). Claude sieht das
+   Passwort nie.
+2. `vercel.env` und `worker.env` sichern (`cp … .vor-<thema>-<datum>`), dann
+   im Ordner `openreply/`: `node deploy/make-env.mjs ../zugangsdaten`. Die
+   Ausgabe zeigt „✓ Prüfer-Login an bis JJJJ-MM-TT“, nie Passwort oder Hash.
+   `vercel.env` bekommt `REVIEW_LOGIN_EMAIL`, `REVIEW_LOGIN_PASSWORD_HASH`
+   (scrypt, bleibt bei jedem weiteren Lauf gleich, solange das Passwort
+   gleich bleibt) und `REVIEW_LOGIN_UNTIL`; `worker.env` bekommt davon
+   nichts. Beide bekommen `OPERATOR_EMAILS` (deine Login-Adresse). Nur einen
+   oder zwei der drei Werte einzutragen, bricht mit Exit-Code 2 ab, ohne
+   Dateien zu schreiben.
+3. Die neuen Zeilen von `vercel.env` als *Production* und *Secret* in Vercel
+   einfügen, neu deployen. `worker.env` mit
+   `bash deploy/oracle/upload-env.sh <server-ip> ../zugangsdaten/worker.env`
+   hochladen (startet den Worker neu).
+4. `/login` zeigt jetzt unter dem Login-Link das Feld „App review sign-in“.
+   `/login?lang=en` öffnet die Anmeldeseite auf Englisch, für die
+   Prüfanleitung.
+5. Thomas meldet sich einmal selbst als Prüfer an, **in einem privaten
+   Fenster**: Eine Prüfer-Anmeldung in einem Browser, in dem du angemeldet
+   bist, ersetzt deine Sitzung, und der Browser bleibt danach auf Englisch.
+   Diese erste Anmeldung legt den Demo-Arbeitsbereich an.
+
+**Danach (Teil C).** Thomas verbindet in diesem Fenster das Demo-Konto. Im
+Meta-Fenster dabei nur das Demo-Portfolio, das Demo-Konto und die
+Demo-Seite wählen, nie deine eigene Seite oder dein Live-Konto. Wählst du
+dein Live-Konto doch, überspringt die App es: Es gehört zu deinem
+Arbeitsbereich und wird vom Demo-Arbeitsbereich aus nie geändert. Dann
+richtet Claude in diesem Fenster die Demo-Kampagne und die Texte ein.
+
+**Sitzungen.** Eine Prüfer-Sitzung hält höchstens 24 Stunden und nie über
+`REVIEW_LOGIN_UNTIL` hinaus (bis 23:59:59 UTC, in Berlin 00:59 oder 01:59
+Uhr). Die App prüft sie bei jeder Anfrage: Ein neues Passwort, eine andere
+Adresse oder ein anderes Datum beenden alle Prüfer-Sitzungen. Deine eigene
+Sitzung (Login-Link) bekommt dabei keine zusätzliche Datenbankabfrage und
+wird nie wegen eines Fehlers abgemeldet. Eine beendete Prüfer-Sitzung
+landet auf `/session-ended`, das ihr Cookie löscht und „Your session has
+ended“ zeigt. Kann die Datenbank gerade nicht antworten, löscht die Seite
+nichts und bittet, es in ein paar Minuten noch einmal zu versuchen.
+
+**Schutz gegen Durchprobieren.**
+- Pro Adresse des Aufrufers höchstens 5 Versuche in 15 Minuten. Gezählt
+  wird vor der Prüfung des Passworts, eine richtige Anmeldung setzt den
+  Zähler zurück. Die Adresse kommt nur aus `x-real-ip`, das Vercel selbst
+  setzt; IPv6 zählt nach seinem /64-Netz. In Redis steht nur ein HMAC der
+  Adresse.
+- Fehlt `x-real-ip`, zählt die Anfrage nur zum Zähler aller Versuche, und
+  höchstens einmal pro Stunde steht „App review sign-in without a client IP
+  address“ in der Diagnose. Einmal nach dem Einschalten prüfen, dass das
+  nicht erscheint.
+- Höchstens 2 Passwortprüfungen gleichzeitig pro Instanz; weitere hören
+  „Signing in is not possible right now“.
+- Ab 50 Fehlversuchen in einer Stunde (alle Adressen zusammen) eine Warnung
+  in der Diagnose. Gesperrt wird nie, damit niemand die Prüfer aussperren
+  kann. Die eigentliche Sicherheit ist das lange Zufallspasswort.
+- Eine falsche Adresse und ein falsches Passwort bekommen dieselbe Antwort.
+- Ist Redis nicht erreichbar, gibt es keine Prüfer-Anmeldung (sicherer
+  Ausfall).
+
+**In der Diagnose** (deine, nie im Demo-Arbeitsbereich): jede
+Prüfer-Anmeldung („Prüfer-Login: Jemand hat sich angemeldet.“, nur die
+Zeit, keine Adresse, keine IP), die Warnung bei vielen Fehlversuchen und
+„Prüfer-Login abgelehnt“, falls die Prüfer-Adresse je in einem anderen
+Arbeitsbereich steckt.
+
+**Die Prüfer-Adresse bleibt draußen.** Einladungen an sie werden
+zurückgezogen, nie angenommen; das Team-Menü lehnt sie ab („This address is
+reserved for the app review sign-in.“), ebenso jeden, der Mitglied eines
+Demo-Arbeitsbereichs ist; ein Login-Link für sie wird nicht verschickt
+(die Anmeldeseite verweist auf das Passwortfeld). Steht die Adresse auch in
+`ALLOWED_EMAILS`, bleibt der Prüfer-Login aus, damit sich niemand selbst
+aussperrt.
+
+**E-Mails zum Demo-Arbeitsbereich** (Verbindung verloren, Taps kommen nicht
+an, Entwarnungen) gehen an `OPERATOR_EMAILS`, nie an die Prüfer-Adresse.
+Ohne die Variable gehen sie an niemanden, und einmal pro Prozess steht eine
+Warnung in der Diagnose.
+
+**Ausschalten.** Das Datum ablaufen lassen, oder die drei Variablen in
+Vercel löschen und neu deployen. Jede Prüfer-Sitzung endet bei ihrer
+nächsten Anfrage, und mit ihr alle Prüfer-Zeilen in `Session`. Sofort und
+ohne Anfrage nur nach Thomas' OK mit
+`DELETE FROM "Session" WHERE "sessionToken" LIKE 'rv1.%'`. Der
+Demo-Arbeitsbereich und das Demo-Konto bleiben für die jährliche
+Datenprüfung (D4); zum erneuten Einschalten reicht ein neues Datum.
+
+**Zurückrollen:** erst ausschalten, dann `git revert` wie unter
+*Zurückrollen*, und zwar ohne die Migration
+`20261127180000_review_demo_workspace` (Ordner und Spalte bleiben). Ohne
+die Prüfung bei jeder Anfrage würde Auth.js eine offene Prüfer-Sitzung wie
+jede andere auf 30 Tage verlängern.
 
 ## Worker-Server einrichten
 

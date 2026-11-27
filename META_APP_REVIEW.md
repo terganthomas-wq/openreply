@@ -35,7 +35,7 @@ Reviewers want to see the permission produce a real result for a real user. This
 
 ## Compliance positioning
 
-- The app never scrapes Instagram and never asks for a password.
+- The app never scrapes Instagram and never asks for an Instagram password.
 - It only sends a reply when someone comments on the connected account's own content.
 - Tokens are encrypted at rest with AES-256-GCM.
 - Users can disconnect Instagram from Settings.

@@ -11,6 +11,12 @@ everyone who has not picked a language in the switcher; a saved choice always
 wins. Unset or unsupported values mean English. `deploy/make-env.mjs` sets
 `DEFAULT_LOCALE=de` for the German installation.
 
+`/login?lang=<language>` (for example `/login?lang=en`) opens the sign-in page
+in that language before anyone signs in, for links in instructions: the proxy
+stores the choice like the switcher does and removes the parameter. Unsupported
+values are ignored. The app review sign-in switches the reviewer's browser to
+English.
+
 Changing the interface language does not translate campaign names, keywords,
 outgoing messages, button text, imported CSV data, or Instagram content. An
 unsaved campaign stays in the editor when switching languages. Default outgoing
@@ -20,10 +26,12 @@ New campaigns open with the workspace's default texts: the opening DM, both
 follow requests, the link DM and its button, the public replies, the
 question-mark filter and whether a lead magnet is offered after the link. A
 workspace without them gets the built-in set of the interface language once,
-the first time someone opens a new campaign. Only German has one (generic
-texts with "du", no brand copy); in the other languages the editor opens blank
-until an owner or admin uses **Save these texts as defaults for new
-campaigns**. From then on the texts belong to the workspace and stay as they
+the first time someone opens a new campaign. German and English have one
+(generic texts, German with "du", no brand copy). The English set is the one
+the app review's demo workspace starts with ([review-login.md](review-login.md)):
+no follow request and no offers, the question filter on. In the other
+languages the editor opens blank until an owner or admin uses **Save these
+texts as defaults for new campaigns**. From then on the texts belong to the workspace and stay as they
 are when anyone changes the interface language; **Reset to built-in
 defaults** brings back the built-in campaign texts of the current language
 (none in a language without a built-in set) and leaves the default texts for

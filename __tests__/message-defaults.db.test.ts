@@ -172,7 +172,7 @@ describe.skipIf(!databaseUrl)("message defaults on a real Postgres", () => {
   });
 
   it("writes nothing in a language without a built-in set", async () => {
-    state.locale = "en";
+    state.locale = "pt-BR";
 
     expect(await read()).toBeNull();
     expect((await column(WORKSPACE)).isNull).toBe(true);
@@ -242,7 +242,7 @@ describe.skipIf(!databaseUrl)("message defaults on a real Postgres", () => {
   });
 
   it("keeps saved offer texts through a campaign reset in a language without a built-in set", async () => {
-    state.locale = "en";
+    state.locale = "pt-BR";
     expect(await read()).toBeNull();
     expect((await save({ offer: OWN_OFFER })).status).toBe(200);
 

@@ -6,6 +6,8 @@ import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser, getPrimaryWorkspace } from "@/lib/workspace";
 import { isEmailAllowedToSignIn } from "@/lib/env";
 import { PRODUCT_NAME, productSender } from "@/lib/brand";
+import { isReviewEmail } from "@/lib/review-login/config";
+import { withReviewLoginGuard } from "@/lib/review-login/session-guard";
 
 type AdapterPrismaClient = Parameters<typeof PrismaAdapter>[0];
 
@@ -25,7 +27,12 @@ const smtpServer = process.env.EMAIL_SERVER;
 export const EMAIL_PROVIDER_ID = smtpServer ? "nodemailer" : "resend";
 
 export const authConfig = {
-  adapter: PrismaAdapter(prisma as unknown as AdapterPrismaClient),
+  // B1: reviewer sessions of the app review sign-in are checked on every
+  // request; every other session passes as before (lib/review-login/session-guard.ts).
+  adapter: withReviewLoginGuard(
+    PrismaAdapter(prisma as unknown as AdapterPrismaClient),
+    { db: prisma }
+  ),
   providers: [
     smtpServer
       ? Nodemailer({ server: smtpServer, from: emailFrom })
@@ -36,8 +43,10 @@ export const authConfig = {
   ],
   callbacks: {
     // Runs before the magic link is sent, so a blocked address never receives
-    // one, and again when the link is verified.
+    // one, and again when the link is verified. The app review sign-in's
+    // address signs in with its password only (B1).
     async signIn({ user }) {
+      if (isReviewEmail(user?.email)) return false;
       return isEmailAllowedToSignIn(user?.email);
     },
     async session({ session, user }) {

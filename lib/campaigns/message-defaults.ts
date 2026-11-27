@@ -5,8 +5,9 @@
  * Each workspace keeps its own in Workspace.messageDefaults, which its owners
  * and admins edit (app/api/workspace/message-defaults). A workspace without
  * them is seeded once with the built-in set for the interface language, when
- * there is one: German today. In the other languages the editor opens as it
- * did before, until someone saves defaults.
+ * there is one: German and English (B2, the set the app review's demo
+ * workspace starts with). In the other languages the editor opens as it did
+ * before, until someone saves defaults.
  *
  * Client-safe (no database import), so the editors check what they save with
  * the schema the API uses.
@@ -323,6 +324,15 @@ export const EMPTY_MESSAGE_DEFAULTS: MessageDefaults = {
  * Workspaces seeded before keep the texts they have; the sign-up message and
  * its tag template, which came later, they read from here
  * (parseMessageDefaults).
+ *
+ * English (B2, Meta submission plan part B) is the set the app review's demo
+ * workspace is created with (lib/review-login/demo-workspace.ts), and the
+ * one an English-language workspace without saved defaults gets. It has the
+ * follow request and the offers switched off: a reviewer's own test campaign
+ * then shows no follow-gating and answers within seconds, without the
+ * follow re-checks. The texts stay in it for whoever switches them on. Every
+ * text is true as it stands: the DM goes out before the public reply, so
+ * "I've sent you a message" holds, and no reply says a link was sent.
  */
 export const BUILT_IN_MESSAGE_DEFAULTS: Partial<
   Record<Locale, MessageDefaults>
@@ -377,6 +387,57 @@ export const BUILT_IN_MESSAGE_DEFAULTS: Partial<
         sent: "[LM] {name} gesendet",
         clicked: "{name} geklickt",
         signedUp: "{name} eingetragen",
+      },
+    },
+  },
+  en: {
+    version: MESSAGE_DEFAULTS_VERSION,
+    campaign: {
+      openingDmEnabled: true,
+      openingDmMessage:
+        "Hi! Thanks for your comment 😊 Would you like me to send you the link? Just tap the button below.",
+      openingDmButtonLabel: "Yes, send it",
+      requireFollow: false,
+      followPromptMessage:
+        "Please follow me first, then you'll get it 🙂 Once you follow, tap “Done”.",
+      followPromptButtonLabel: "Done 👍",
+      followPromptRetryMessage:
+        "I can't see your follow yet. Sometimes Instagram needs a moment. Please follow me and tap “Done” again.",
+      followPromptRetryButtonLabel: "Done 👍",
+      dmMessage: "Here is your link 👇",
+      linkButtonLabel: "Open link",
+      publicReplyEnabled: true,
+      publicReplyMessages: [
+        "I've sent you a message 😊",
+        "Check your DMs 👍",
+        "Just sent you a DM 🙌",
+      ],
+      ignoreQuestionComments: true,
+      offersEnabled: false,
+    },
+    offer: {
+      offerMessages: [
+        "By the way, I've also written a detailed guide.",
+        "It helps you get even more out of the topic.",
+        "Would you like me to send it to you?",
+      ],
+      offerDelaysSeconds: [5, 3, 2],
+      offerButtonLabel: "Yes, please! 🙌",
+      confirmationMessages: ["Great!", "Here's the guide 👇"],
+      confirmationDelaysSeconds: [3, 3],
+      cardButtonLabel: "Get it now",
+      reminderEnabled: true,
+      reminderDelayHours: 23,
+      reminderMessage:
+        "Hi, just a quick reminder: you can still get the guide here 👇",
+      signupMessage:
+        "Thanks for signing up! I've just sent you everything by e-mail 📩",
+      tagTemplates: {
+        offered: "{name} offered",
+        interested: "{name} interested",
+        sent: "[LM] {name} sent",
+        clicked: "{name} clicked",
+        signedUp: "{name} signed up",
       },
     },
   },

@@ -25,6 +25,7 @@ const TEXT_641_UNITS = `${"a".repeat(639)}🙌`;
 const TEXT_640_UNITS = `${"a".repeat(638)}🙌`;
 
 const german = BUILT_IN_MESSAGE_DEFAULTS.de as MessageDefaults;
+const english = BUILT_IN_MESSAGE_DEFAULTS.en as MessageDefaults;
 
 // Every button title in a set of defaults.
 function labels(defaults: MessageDefaults) {
@@ -160,10 +161,64 @@ describe("the built-in German defaults", () => {
   });
 });
 
+// B2 (Meta submission plan, part B): the set the app review's demo
+// workspace starts with, and any English workspace without saved defaults.
+describe("the built-in English defaults", () => {
+  it("pass the schema unchanged", () => {
+    const parsed = messageDefaultsSchema.safeParse(english);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual(english);
+  });
+
+  it("keep every button label within the 20 UTF-16 units and every button text within 640", () => {
+    for (const [field, label] of Object.entries(labels(english))) {
+      expect(label.length, field).toBeGreaterThan(0);
+      expect(label.length, field).toBeLessThanOrEqual(20);
+    }
+    for (const [field, text] of Object.entries(buttonTexts(english))) {
+      expect(text.length, field).toBeGreaterThan(0);
+      expect(text.length, field).toBeLessThanOrEqual(640);
+    }
+  });
+
+  it("start without the follow request and the offers, with the question filter on", () => {
+    expect(english.campaign.requireFollow).toBe(false);
+    expect(english.campaign.offersEnabled).toBe(false);
+    expect(english.campaign.ignoreQuestionComments).toBe(true);
+    // The rest of a quick reviewer test: the opening DM, the link and the
+    // public replies are on.
+    expect(english.campaign.openingDmEnabled).toBe(true);
+    expect(english.campaign.publicReplyEnabled).toBe(true);
+  });
+
+  it("name no brand and claim no link was sent, nor that it is automated", () => {
+    const texts = textsOf(english);
+    expect(texts.length).toBeGreaterThan(20);
+    for (const text of texts) {
+      expect(text, text).not.toMatch(/openreply|sustainabim|manychat|link (sent|per DM)/i);
+      expect(text, text).not.toMatch(/automat|\bbot\b/i);
+    }
+    // S3's own check: no built-in link text of the worker's old kind.
+    expect(texts.join("\n")).not.toContain("Here's your link");
+  });
+
+  it("are English throughout, with the tags of a new offer in English", () => {
+    expect(english.offer.tagTemplates).toEqual({
+      offered: "{name} offered",
+      interested: "{name} interested",
+      sent: "[LM] {name} sent",
+      clicked: "{name} clicked",
+      signedUp: "{name} signed up",
+    });
+    expect(english.campaign.dmMessage).toBe("Here is your link 👇");
+  });
+});
+
 describe("builtInMessageDefaults", () => {
-  it("has a set for German only", () => {
+  it("has a set for German and English only", () => {
     expect(builtInMessageDefaults("de")).toEqual(german);
-    for (const locale of ["en", "zh-TW", "pt-BR", "ru"] as const) {
+    expect(builtInMessageDefaults("en")).toEqual(english);
+    for (const locale of ["zh-TW", "pt-BR", "ru"] as const) {
       expect(builtInMessageDefaults(locale), locale).toBeNull();
     }
   });

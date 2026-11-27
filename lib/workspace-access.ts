@@ -3,6 +3,9 @@ import { getCurrentUserId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser } from "@/lib/workspace";
 
+// B1: whether the context is the app review's demo workspace (no query).
+export { isReviewDemo } from "@/lib/review-login/demo-access";
+
 export type WorkspaceContext = {
   userId: string;
   workspaceId: string;

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Prisma } from '@/app/generated/prisma/client';
 import { MetaApiError } from '@/lib/meta/client';
 import { canManageWorkspace, getCurrentWorkspaceContext, type WorkspaceContext } from '@/lib/workspace-access';
+import { DEMO_UNAVAILABLE, isReviewDemo } from '@/lib/review-login/demo-access';
 
 export class ConnectionError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -14,6 +15,8 @@ export function withZernioManagement(handler: (context: WorkspaceContext, reques
       const context = await getCurrentWorkspaceContext();
       if (!context) throw new ConnectionError('Sign in to manage your connection.', 401);
       if (!canManageWorkspace(context.role)) throw new ConnectionError('Only workspace owners and admins can manage the Zernio connection.', 403);
+      // B1: the app review's demo workspace connects nothing through Zernio.
+      if (isReviewDemo(context)) throw new ConnectionError(DEMO_UNAVAILABLE, 403);
       if (request.method !== 'GET') {
         const origin = request.headers.get('origin');
         // Behind a TLS-terminating proxy request.url is http://, so also accept the public NEXTAUTH_URL origin.

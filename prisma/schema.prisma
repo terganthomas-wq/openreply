@@ -79,6 +79,10 @@ model Workspace {
   /// Shape and validation: lib/campaigns/message-defaults.ts. Null until seeded.
   messageDefaults   Json?
 
+  /// B2: the workspace of the Meta app review sign-in (lib/review-login/demo-workspace.ts).
+  /// Set only when that code creates it; never set on an existing workspace.
+  reviewDemo        Boolean  @default(false)
+
   zernioConnection  ZernioConnection?
   members           WorkspaceMember[]
   invitations       WorkspaceInvitation[]

@@ -17,6 +17,8 @@ interface DashboardShellProps {
   instagramAccountCount: number;
   /** Owner or admin: sees the pages only they can use. */
   canManage: boolean;
+  /** The app review's demo workspace: the menu leaves out what it cannot use (B1). */
+  demo?: boolean;
   /** Accounts whose connection Meta dropped (A1): the banner above every page. */
   connectionIncidents?: readonly ConnectionIncident[];
   /** Accounts whose button taps, DMs and read receipts do not arrive (A2): a banner too. */
@@ -29,6 +31,7 @@ export default function DashboardShell({
   instagramUsername,
   instagramAccountCount,
   canManage,
+  demo = false,
   connectionIncidents = [],
   messagingSilences = [],
 }: DashboardShellProps) {
@@ -52,6 +55,7 @@ export default function DashboardShell({
         onClose={() => setSidebarOpen(false)}
         workspaceName={workspaceName}
         canManage={canManage}
+        demo={demo}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

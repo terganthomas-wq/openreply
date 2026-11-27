@@ -191,8 +191,24 @@ describe("GET", () => {
     expect(mockPrisma.workspace.update).not.toHaveBeenCalled();
   });
 
-  it("returns null without writing in a language without built-in defaults", async () => {
+  // B2: English has a built-in set since the app review's demo workspace.
+  it("seeds a workspace without defaults with the English set for an English reader", async () => {
     mockI18n.mockResolvedValue({ locale: "en" });
+
+    const response = await GET();
+
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { defaults: BUILT_IN_MESSAGE_DEFAULTS.en, canManage: true },
+    });
+    expect(mockPrisma.workspace.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: WORKSPACE, messageDefaults: { equals: Prisma.DbNull } },
+      data: { messageDefaults: BUILT_IN_MESSAGE_DEFAULTS.en },
+    });
+  });
+
+  it("returns null without writing in a language without built-in defaults", async () => {
+    mockI18n.mockResolvedValue({ locale: "pt-BR" });
 
     const response = await GET();
 
@@ -241,11 +257,11 @@ describe("GET", () => {
     expect(mockI18n).toHaveBeenCalled();
     expectNoWrites();
 
-    mockI18n.mockResolvedValue({ locale: "en" });
-    const english = (await (await GET()).json()).data.defaults;
-    expect(english.offer.signupMessage).toBe("");
-    expect(english.offer.tagTemplates.signedUp).toBe("{name} signed up");
-    expect(english.campaign).toEqual(saved.campaign);
+    mockI18n.mockResolvedValue({ locale: "pt-BR" });
+    const portuguese = (await (await GET()).json()).data.defaults;
+    expect(portuguese.offer.signupMessage).toBe("");
+    expect(portuguese.offer.tagTemplates.signedUp).toBe("{name} signed up");
+    expect(portuguese.campaign).toEqual(saved.campaign);
   });
 
   it("stores such defaults complete with the next save", async () => {
@@ -324,7 +340,7 @@ describe("PUT", () => {
   });
 
   it("merges over empty defaults in a language without a built-in set", async () => {
-    mockI18n.mockResolvedValue({ locale: "en" });
+    mockI18n.mockResolvedValue({ locale: "pt-BR" });
 
     await put({ campaign: { dmMessage: "Here you go", linkButtonLabel: "Get it" } });
 
@@ -397,7 +413,7 @@ describe("DELETE", () => {
 
   it("returns null in a language without a built-in set", async () => {
     signIn("OWNER", saved);
-    mockI18n.mockResolvedValue({ locale: "en" });
+    mockI18n.mockResolvedValue({ locale: "pt-BR" });
 
     expect((await (await remove()).json()).data.defaults).toBeNull();
     expect(mockPrisma.workspace.update).toHaveBeenCalledTimes(1);
@@ -440,7 +456,7 @@ describe("DELETE", () => {
       campaign: { ...EMPTY_MESSAGE_DEFAULTS.campaign, dmMessage: "Here you go" },
       offer: ownOffer,
     });
-    mockI18n.mockResolvedValue({ locale: "en" });
+    mockI18n.mockResolvedValue({ locale: "pt-BR" });
 
     const response = await remove("?section=campaign");
 
