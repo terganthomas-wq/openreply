@@ -7,7 +7,9 @@
  * findMany, with Postgres's JSON containment for `path` + `array_contains`),
  * and the search for lost taps after a silence DmLog's findFirst and
  * findUnique (by automationId_commentId) and a person's offers (ContactOffer
- * by its contact, with the offer's messages).
+ * by its contact, with the offer's messages). The daily read of the Facebook
+ * Pages (B4) adds the account's Page columns and `take` in
+ * instagramAccount.findMany.
  *
  * Unlike a plain mock it evaluates the where clauses of updateMany, because
  * that is where the check's, the e-mail's and the catch-up's guarantees live:
@@ -58,6 +60,10 @@ export interface FakeAccount {
   messagingTapSearchUntil: Date | null;
   messagingTapSearchClaimedAt: Date | null;
   messagingTapSearchProgress: unknown;
+  facebookPageId: string | null;
+  facebookPageName: string | null;
+  facebookPageStatus: string | null;
+  facebookPageReadAt: Date | null;
 }
 
 export interface FakeEvent {
@@ -270,6 +276,10 @@ export function fakeAccount(overrides: Partial<FakeAccount> = {}): FakeAccount {
     messagingTapSearchUntil: null,
     messagingTapSearchClaimedAt: null,
     messagingTapSearchProgress: null,
+    facebookPageId: null,
+    facebookPageName: null,
+    facebookPageStatus: null,
+    facebookPageReadAt: null,
     ...overrides,
   };
 }
@@ -340,10 +350,11 @@ export class FakeConnectionDb {
   /** The Prisma client shape the modules use. */
   readonly prisma = {
     instagramAccount: {
-      findMany: async ({ where }: { where?: Record<string, unknown> } = {}) =>
+      findMany: async ({ where, take }: { where?: Record<string, unknown>; take?: number } = {}) =>
         this.accounts
           .filter((row) => matches(row as unknown as Row, where))
           .sort((a, b) => a.connectedAt.getTime() - b.connectedAt.getTime())
+          .slice(0, take)
           .map((row) => copy(row as unknown as Row)),
       findUnique: async ({ where }: { where: Record<string, unknown> }) => {
         const row = this.accounts.find((account) =>

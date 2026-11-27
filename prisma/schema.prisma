@@ -281,6 +281,24 @@ model InstagramAccount {
   /// worker restart), so the next run continues there. Null otherwise.
   messagingTapSearchProgress  Json?
 
+  // B4: the Facebook Page of the account (pages_show_list). The callback reads
+  // the Pages the login granted (GET /me/accounts); the worker reads them again
+  // at most once a day (lib/instagram/facebook-page-check.ts).
+
+  /// The last Page found for this account: the granted Page Instagram links to
+  /// it, or, while Meta hides that link, the first granted Page. A reconnect
+  /// that finds none clears it; the daily read keeps it, so Settings can say
+  /// that this Page is no longer shared.
+  facebookPageId     String?
+  /// Its name as Meta returned it.
+  facebookPageName   String?
+  /// The outcome of the last read: found | granted | none | denied | failed.
+  /// Null: never read (accounts from before B4, Instagram Login, Zernio).
+  facebookPageStatus String?
+  /// When the Pages were last read, any outcome: the daily read waits 24 hours
+  /// from here. Null: due at the next sweep.
+  facebookPageReadAt DateTime?
+
   workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   automations Automation[]
   dmLogs      DmLog[]

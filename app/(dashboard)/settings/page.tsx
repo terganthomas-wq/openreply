@@ -5,6 +5,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { Suspense, useEffect, useState } from "react";
 import type { AccountOption } from "@/components/account-select";
 import { InstagramConnectNotice } from "@/components/instagram-connect-notice";
+import FacebookPageLine from "@/components/facebook-page-line";
 import { ConnectionIncidentNotice } from "@/components/connection-incident";
 import { MessagingSilenceNotice } from "@/components/messaging-silence";
 import { PRODUCT_NAME } from "@/lib/brand";
@@ -33,6 +34,11 @@ interface SettingsData {
       connectionLostReason?: string | null;
       // A2: set while button taps, DMs and read receipts do not arrive.
       messagingSilentSince?: string | null;
+      // B4: the account's Facebook Page (Unified login accounts).
+      metaLogin?: "INSTAGRAM" | "UNIFIED";
+      facebookPageId?: string | null;
+      facebookPageName?: string | null;
+      facebookPageStatus?: string | null;
     }
   >;
 }
@@ -251,6 +257,7 @@ export default function SettingsPage() {
                     · {account.webhookSubscribed ? t("Webhook ready") : t("Webhook pending")}
                   </p>
                   )}
+                  <FacebookPageLine account={account} />
                 </div>
                 <button
                   onClick={() => disconnectInstagram(account.id)}

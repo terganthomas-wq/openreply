@@ -221,9 +221,9 @@ Still in the Instagram product, find the Configure webhooks step.
 - Callback URL: `https://your-app.vercel.app/api/webhook`
 - Verify token: the value of `WEBHOOK_VERIFY_TOKEN` from your environment
 - Click Verify and save. It should succeed immediately, because the app answers Meta's verification challenge. If the button is greyed out, click into the verify-token field and paste the token again; editing the callback URL often clears it.
-- Subscribe to the `comments` field, and to `messages` as well.
+- Subscribe to the `comments` field, to `messages`, and to `messaging_postbacks`.
 
-Both fields matter. `comments` carries comment-to-DM, which is what most people come here for. `messages` carries inbound DMs and Story replies, which is what a campaign's "also reply when someone DMs these words" toggle runs on. Subscribe to `comments` alone and that toggle looks enabled but never fires, because the events it needs are never delivered.
+All three matter. `comments` carries comment-to-DM, which is what most people come here for. `messages` carries inbound DMs and Story replies, which is what a campaign's "also reply when someone DMs these words" toggle runs on. Subscribe to `comments` alone and that toggle looks enabled but never fires, because the events it needs are never delivered. `messaging_postbacks` carries the taps on a DM's buttons (the opening DM's button and the follow gate's "I'm following"); `messages` does not include them, so without it a tapped button gets no answer.
 
 To test delivery without a real comment, click Test next to `comments`, then click Send to My Server. This is a two-step control. Clicking Test only previews the sample payload; the second button is what actually POSTs it to your endpoint. After sending, a row should appear in your `WebhookEvent` table.
 
@@ -245,11 +245,11 @@ Then publish. Depending on your access level, Meta may let you go live for your 
 
 ### Apps that only offer Unified login
 
-Unified login connects the Instagram account through a Meta login configuration instead of Instagram Login. The client can log in with Instagram or with Facebook, and no Facebook Page is needed. The token belongs to the client's business portfolio, and OpenReply calls `graph.facebook.com` with it instead of `graph.instagram.com`.
+Unified login connects the Instagram account through a Meta login configuration instead of Instagram Login. The client can log in with Instagram or with Facebook. A Facebook Page is not required, but if the client's Instagram account is linked to one, Meta passes on its messaging webhooks (button taps, DMs, read receipts) only when the client also selects that Page in Meta's dialog, and a configuration that requests Pages needs a Facebook login. The token belongs to the client's business portfolio, and OpenReply calls `graph.facebook.com` with it instead of `graph.instagram.com`.
 
 Accounts connected earlier through Instagram Login keep working. Each account records the login it was connected through, so they keep using `graph.instagram.com` and their 60-day token refresh after you turn Unified login on. Setting the variables below changes only how new connections log in.
 
-1. **Create a login configuration.** In the use case, open API setup with Unified login, then Configure your app, then Create new configuration. Keep `instagram_basic`, `instagram_manage_messages` and `instagram_manage_comments`, and add `instagram_manage_insights` for the analytics pages. OpenReply does not use the ads permissions or an ad account.
+1. **Create a login configuration.** In the use case, open API setup with Unified login, then Configure your app, then Create new configuration. Choose the asset types Instagram accounts and Pages. Keep `instagram_basic`, `instagram_manage_messages` and `instagram_manage_comments`, add `instagram_manage_insights` for the analytics pages, and add `pages_show_list`: OpenReply reads the granted Pages with it and shows each account's Page in Settings ([Instagram connect](instagram-connect.md)). Keep `pages_read_engagement` as well until you have shown that button taps and DMs still arrive without it. Remove the ads permissions and `instagram_content_publish` that Meta adds to new configurations: OpenReply uses neither, nor an ad account.
 2. **Add `business_management` to the same configuration.** The Unified login permission editor does not offer it. Add the Facebook Login for Business product to the app, open its Configurations, click Edit on the same configuration (keep the same configuration ID), and add `business_management` in the permissions step. Without it the login succeeds but the token cannot see any Instagram account: connecting fails with "No Instagram account is assigned to this login", and direct Graph calls fail with `code=100 sub=33`.
 3. **Register the redirect.** In the configuration's Redirect URL field, enter `https://your-app.vercel.app/api/instagram/callback` and save.
 4. **Set the environment variables** on Vercel and the worker:
@@ -261,8 +261,8 @@ Accounts connected earlier through Instagram Login keep working. Each account re
    | `FACEBOOK_APP_SECRET` | App settings, Basic, App secret. It also verifies the webhook signatures. |
 
    `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` are not used for Unified login. Keep them if this deployment also has accounts connected through Instagram Login.
-5. **Configure the webhook** on the API setup with Unified login tab. Use the same callback URL, verify token and fields as Step 8 (`comments` and `messages`). OpenReply subscribes each account it connects.
-6. **Add testers.** Until App Review, only accounts with a role on the app can connect. Invite your Instagram account from Generate access tokens, Add account, and accept the invite in Instagram as in Step 6.
+5. **Configure the webhook** on the API setup with Unified login tab. Use the same callback URL and verify token as Step 8, and subscribe the app to `comments`, `messages`, `messaging_postbacks` (button taps) and `messaging_seen` (read receipts, which the opening DM's read fallback runs on). OpenReply subscribes each account it connects to `comments`, `messages` and `messaging_postbacks`.
+6. **Roles until App Review.** Until App Review (Advanced Access), only people with a role on the app can connect. With Unified login that is the Facebook account used in Meta's dialog: give it a role under App roles. Whether the Instagram account also needs the Instagram tester role was not checked; to give it one, invite it from Generate access tokens, Add account, and accept the invite in Instagram as in Step 6.
 
 When someone clicks Connect Instagram, they choose their business portfolio and Instagram accounts in Meta's dialog. One login can grant several accounts, and OpenReply connects each one the workspace is allowed to add. The configuration decides when the token expires, and Settings shows that date. OpenReply cannot refresh a Unified login token, so connect the account again before that date. A token that never expires shows "not available".
 

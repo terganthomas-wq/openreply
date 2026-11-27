@@ -5,6 +5,7 @@ import { reconcileComments } from "@/lib/polling/comment-reconciler";
 import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
 import { checkInstagramConnections } from "@/lib/instagram/connection-check";
 import { checkMessagingSilences } from "@/lib/instagram/messaging-silence-check";
+import { recheckFacebookPages } from "@/lib/instagram/facebook-page-check";
 import {
   resumeConnectionCatchUps,
   stopConnectionCatchUps,
@@ -121,6 +122,21 @@ async function poll() {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("[DM Worker] Comment reconciliation failed:", message);
+  }
+
+  // B4: the Facebook Pages each Unified login account shares with the app,
+  // read again at most once a day per account (pages_show_list), never
+  // during a Meta pause or a lost connection, at most 10 accounts per sweep
+  // (lib/instagram/facebook-page-check.ts). Last, on its own: it never
+  // delays the sweep, and a pause the sweep just hit is respected.
+  try {
+    const pages = await recheckFacebookPages();
+    if (pages.read > 0) {
+      console.log("[DM Worker] Facebook Page check:", pages.outcomes);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("[DM Worker] Facebook Page check failed:", message);
   }
 }
 

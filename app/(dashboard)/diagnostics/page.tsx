@@ -15,6 +15,7 @@ import { MESSAGING_SILENCE_TEXT } from "@/components/messaging-silence";
 import MessagingSilenceReports from "@/components/messaging-silence-report";
 import type { MessagingSilenceReport } from "@/lib/instagram/messaging-silence-incident";
 import { catchUpEventText, type CatchUpReport } from "@/lib/instagram/catch-up-report";
+import { facebookPageEventText } from "@/lib/instagram/facebook-page";
 import {
   CONNECTION_LOST_REASON_TEXT,
   formatIncidentTime,
@@ -273,6 +274,9 @@ function eventMessage(
           );
       }
       return event.message;
+    // B4: an account's Facebook Page at a connect or at the daily read.
+    case "facebook-page":
+      return facebookPageEventText({ t }, detail) ?? event.message;
     default:
       return event.message;
   }

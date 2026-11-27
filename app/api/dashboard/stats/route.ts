@@ -90,6 +90,13 @@ export async function GET(request: NextRequest) {
         // A2: button taps, DMs and read receipts that do not arrive
         // (lib/instagram/messaging-silence-incident.ts).
         messagingSilentSince: true,
+        // B4: the account's Facebook Page, a line in Settings for Unified
+        // login accounts (lib/instagram/facebook-page.ts).
+        metaLogin: true,
+        facebookPageId: true,
+        facebookPageName: true,
+        facebookPageStatus: true,
+        facebookPageReadAt: true,
       },
     }),
     prisma.automation.count({ where: { workspaceId, ...accountFilter } }),

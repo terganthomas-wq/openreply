@@ -37,23 +37,113 @@ Eingerichtet ist:
 - Anwendungsfall „Messaging und Content auf Instagram verwalten“, App gehört
   einem Business-Portfolio.
 - Login-Konfiguration (Facebook Login for Business): Systemnutzer-Token, läuft
-  nie ab, Asset nur Instagram-Konten, Rechte `instagram_basic`,
-  `instagram_manage_comments`, `instagram_manage_messages`,
-  `instagram_manage_insights`, `business_management`. Ohne `business_management`
-  sieht der Token kein Instagram-Konto.
+  nie ab, Asset-Arten „Instagram-Konten“ und „Seiten“, Rechte
+  `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`,
+  `instagram_manage_insights`, `business_management`, `pages_show_list` und
+  `pages_read_engagement`. Ohne `business_management` sieht der Token kein
+  Instagram-Konto. Ohne die Seite stellt Meta bei einem Instagram-Konto, das
+  mit einer Facebook-Seite verknüpft ist, keine Button-Tipps und DMs zu
+  (siehe *Verbindung verloren*). Mit `pages_show_list` liest das Tool die
+  freigegebenen Seiten und zeigt die Seite des Kontos in den Einstellungen
+  (siehe *Instagram verbinden und trennen*). `pages_read_engagement` bleibt
+  drin, bis ein Test zeigt, dass Button-Tipps und DMs auch ohne ankommen.
 - Weiterleitung `https://<domain>/api/instagram/callback`, Webhook
   `https://<domain>/api/webhook` mit den Feldern comments, messages,
   messaging_postbacks und messaging_seen.
-- Jedes verbundene Instagram-Konto braucht ohne App-Review die Rolle
-  „Instagram-Tester“ (Einladung in Instagram unter Apps und Websites annehmen).
+- Bis zur App-Prüfung (Advanced Access) kann nur verbinden, wer eine Rolle in
+  der Meta-App hat. Beim Unified Login ist das das Facebook-Konto, mit dem man
+  sich im Meta-Fenster anmeldet. Ob das Instagram-Konto zusätzlich die Rolle
+  „Instagram-Tester“ braucht, ist nicht geprüft; das verbundene Konto dieser
+  Installation hat sie seit dem 20.11.2026 (Einladung in Instagram unter Apps
+  und Websites annehmen).
 - Variablen: `META_APP_ID`, `META_LOGIN_CONFIG_ID`, `FACEBOOK_APP_SECRET`.
 
-Getestet am 20.11.2026 mit Standardzugriff und einem Instagram-Konto ohne
-App-Rolle: Kommentare, Nachrichten und Button-Klicks kommen an. Follow-Gate und
-öffentliche Antwort funktionieren. Voraussetzung ist, dass das verbundene Konto
-bei Meta für `comments`, `messages` und `messaging_postbacks` angemeldet ist.
-Die App erledigt das beim Verbinden. Verbindungen von vor diesem Stand einmal
-neu verbinden.
+Getestet am 20.11.2026 mit Standardzugriff: Das verbundene Konto hatte die
+Rolle „Instagram-Tester“, das Testkonto, das kommentiert und getippt hat,
+keine Rolle in der App. Kommentare, Nachrichten und Button-Klicks kommen an.
+Follow-Gate und öffentliche Antwort funktionieren. Voraussetzung ist, dass
+das verbundene Konto bei Meta für `comments`, `messages` und
+`messaging_postbacks` angemeldet ist. Die App erledigt das beim Verbinden.
+Verbindungen von vor diesem Stand einmal neu verbinden.
+
+## Instagram verbinden und trennen
+
+### Die Facebook-Seite des Kontos
+
+Beim Verbinden über Unified Login liest das Tool einmal, welche
+Facebook-Seiten die Anmeldung freigegeben hat (`GET /me/accounts`, Recht
+`pages_show_list`), und merkt sich pro Instagram-Konto die Seite, mit der
+Instagram es verknüpft. Das ist ein Aufruf mehr pro Verbinden (zwei, wenn
+Meta das Feld mit der Verknüpfung verweigert, und einer mehr je weitere 100
+Seiten). Ein Fehler dabei lässt das Verbinden nie scheitern. Die Tokens der
+Seiten fragt das Tool nie ab.
+
+In den *Einstellungen* steht unter dem Konto eine Zeile zur Seite:
+
+- „Facebook-Seite: <Seite>“ (öffnet die Seite auf Facebook): Die
+  freigegebene Seite ist die, mit der Instagram das Konto verknüpft. So soll
+  es sein.
+- „Freigegebene Facebook-Seite: <Seite>“: Meta verrät die Verknüpfung nicht
+  (etwa ohne `pages_read_engagement`). Gezeigt wird die erste freigegebene
+  Seite nach Namen.
+- „Keine Facebook-Seite freigegeben“: Die Anmeldung hat keine Seite
+  freigegeben, die zu diesem Konto gehört. Hat das Konto keine Seite, ist das
+  richtig. Ist es mit einer verknüpft, neu verbinden und die Seite mit
+  auswählen, sonst kommen Button-Tipps und DMs nicht an. Das Tool sieht nur
+  freigegebene Seiten; auch eine leere Liste von Meta ist deshalb kein Beweis
+  (so am 26.11.2026 vor dem Neu-Verbinden mit der Seite).
+- „Die Facebook-Seite „<Seite>“ ist nicht mehr freigegeben.“: Die Seite war
+  da und fehlt seit dem letzten täglichen Lesen. Neu verbinden und die Seite
+  mit auswählen.
+- „Deine Facebook-Seiten lassen sich nicht lesen. …“: Meta verweigert das
+  Lesen wegen einer Berechtigung. Neu verbinden und alle Berechtigungen
+  erlauben.
+- „Facebook-Seite: <Seite> (zuletzt nicht prüfbar)“ oder „Die
+  Facebook-Seite ließ sich gerade nicht prüfen. …“: Das Lesen ging schief
+  (Meta-Limit, Störung, Netz). Das Tool liest von selbst wieder.
+
+Konten über Instagram Login (ältere Verbindungen) und über Zernio haben
+keine solche Zeile, ebenso ein Konto, dessen Seiten noch nie gelesen wurden.
+Für eine fehlende Seite gibt es keinen roten Hinweis und keine E-Mail: Kommen
+wirklich keine Button-Tipps mehr an, warnt *Nachrichten kommen nicht an*.
+
+### Das tägliche Lesen
+
+Der Worker liest die Seiten jedes über Unified Login verbundenen Kontos
+höchstens einmal in 24 Stunden erneut, als letzten Schritt der
+Kommentar-Suche (alle 30 Minuten):
+
+- Fällig ist ein Konto, dessen Seiten noch nie oder vor mehr als 24 Stunden
+  gelesen wurden. Die Zeit steht in der Datenbank (`facebookPageReadAt`), ein
+  Neustart liest also nichts zusätzlich.
+- Nie während einer Meta-Pause, solange die Verbindung unterbrochen ist oder
+  nachdem eine Verbindungsprüfung einmal fehlgeschlagen ist.
+- Höchstens 10 Konten pro Durchlauf, die am längsten verbundenen zuerst, mit
+  1 Sekunde Abstand, ein Aufruf pro Konto. Ein Neu-Verbinden zwischendurch
+  gewinnt.
+- Ein fehlgeschlagenes Lesen behält die gespeicherte Seite und versucht es 24
+  Stunden später wieder. Eine Seite, die nicht mehr freigegeben ist, bleibt
+  mit ihrem Namen stehen, damit die Einstellungen das sagen können.
+
+Nach dem Update auf diesen Stand liest der Worker die Seite jedes Kontos in
+seinem ersten Durchlauf (spätestens nach 30 Minuten). Neu verbinden ist dafür
+nicht nötig. Im Worker-Log (`pm2 logs`) steht dann
+`[Facebook Page check] @<konto>: found (<Seite>)`.
+
+Die *Diagnose* nennt jedes Verbinden mit der Seite („@<konto> verbunden.
+Facebook-Seite: …“) und warnt, wenn ein Neu-Verbinden die Seite weglässt,
+die das Konto hatte (der Fehler vom 25.11.2026). Vom täglichen Lesen stehen
+dort nur Änderungen: eine Seite taucht auf (zum Beispiel beim ersten Lesen
+nach dem Update), oder eine gefundene Seite ist nicht mehr freigegeben oder
+nicht mehr lesbar (Warnung). Ein fehlgeschlagenes Lesen steht nur im
+Worker-Log.
+
+Für die App-Prüfung braucht jedes beantragte Recht einen erfolgreichen Aufruf
+in den 30 Tagen vor dem Einreichen. Das tägliche Lesen soll dieser Aufruf für
+`pages_show_list` sein; ob Meta `/me/accounts` dafür zählt, zeigt das
+Meta-Dashboard nach bis zu 2 Tagen. Welche Rechte der Token beim Verbinden
+hatte, steht im Diagnose-Eintrag des Verbindens (`scopes`, nur in der
+Datenbank, nicht auf der Seite).
 
 ## Testen und Eigenheiten von Instagram
 
@@ -473,7 +563,9 @@ wenn die App auch die Seite hat. Fehlt sie, kommen Kommentare weiter an,
 aber nach der ersten DM passiert nichts mehr, ohne Fehlermeldung (so am
 25./26.11.2026). Die Anmelde-Konfiguration der Meta-App braucht dafür die
 Asset-Art „Seiten“ und die Rechte `pages_show_list` und
-`pages_read_engagement`; nach einer Änderung dort einmal neu verbinden.
+`pages_read_engagement`; nach einer Änderung dort einmal neu verbinden. Ob
+die App die Seite hat, steht in den *Einstellungen* beim Konto
+(„Facebook-Seite: …“, siehe *Instagram verbinden und trennen*).
 
 Danach ist die Unterbrechung sofort vorbei, Hinweis und Sperre
 verschwinden. Ohne Neu-Verbinden endet sie mit der ersten Prüfung, die
@@ -646,7 +738,11 @@ Die üblichen Ursachen und was du tust:
    einschalten.
 3. In der Meta Business Suite ist unter „Weiterleiten von Unterhaltungen“
    eine andere App als Standard für Instagram eingetragen: deine eigene
-   Meta-App dort als Standard eintragen.
+   Meta-App dort als Standard eintragen. Diesen Fall meldet das Tool nicht:
+   Meta stellt Button-Tipps und DMs dann als „Standby“ zu, und die zählen
+   als angekommen (siehe oben), obwohl das Tool sie nicht beantwortet.
+   Erkennen lässt er sich nur in der Datenbank: an `WebhookEvent`-Einträgen,
+   deren DM-Ereignisse nur unter `standby` stehen.
 
 Vorbei ist die Störung mit dem ersten Button-Tipp, der ersten DM, Reaktion
 oder Lesebestätigung, die wieder ankommt: sofort, wenn sie ankommt, sonst

@@ -226,6 +226,7 @@ const BRANDED_SOURCES = [
   "components/connection-catch-up.tsx",
   "components/messaging-silence.tsx",
   "components/messaging-silence-report.tsx",
+  "components/facebook-page-line.tsx",
   "lib/instagram/connection-incident.ts",
   "lib/ops/connection-alert-email.ts",
   "lib/ops/connection-all-clear-email.ts",

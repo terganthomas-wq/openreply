@@ -3,14 +3,19 @@
  *
  * Events are stored with an English message. The ones about Meta's request
  * limits, about a lost Instagram connection (A1), about missing messaging
- * events (A2) and about the app review sign-in (B1) also carry what a
- * translation needs in their payload (`kind` and the values), so Diagnostics
- * can say "paused until 14:05" in the reader's language and time zone rather
- * than in the worker's UTC. Only these values leave the server, never the
- * rest of a payload.
+ * events (A2), about the app review sign-in (B1) and about an account's
+ * Facebook Page (B4) also carry what a translation needs in their payload
+ * (`kind` and the values), so Diagnostics can say "paused until 14:05" in the
+ * reader's language and time zone rather than in the worker's UTC. Only these
+ * values leave the server, never the rest of a payload.
  *
  * Client-safe: no database, queue or Redis import.
  */
+
+import {
+  isFacebookPageStatus,
+  type FacebookPageEventValues,
+} from "@/lib/instagram/facebook-page";
 
 /** An account pause started (lib/queue/account-pause.ts). */
 export const META_PAUSE_EVENT = "meta-pause";
@@ -42,6 +47,12 @@ export const MESSAGING_ALL_CLEAR_EVENT = "messaging-all-clear";
 export const MESSAGING_TAP_SEARCH_EVENT = "messaging-tap-search";
 /** B1: the app review sign-in (lib/review-login/sign-in.ts, session-guard.ts). */
 export const REVIEW_LOGIN_EVENT = "review-login";
+/**
+ * B4: an account's Facebook Page at a connect (app/api/instagram/callback)
+ * or, when it changed, at the worker's daily read
+ * (lib/instagram/facebook-page-check.ts).
+ */
+export const FACEBOOK_PAGE_EVENT = "facebook-page";
 
 /** What Diagnostics translates of a review sign-in event; other outcomes keep their message. */
 export const REVIEW_LOGIN_OUTCOMES = ["signed-in", "many-failures", "blocked"] as const;
@@ -88,7 +99,8 @@ export type EventDetail =
       outcome: ReviewLoginEventOutcome;
       /** many-failures: how many failed attempts in the hour. */
       count: number | null;
-    };
+    }
+  | ({ kind: typeof FACEBOOK_PAGE_EVENT } & FacebookPageEventValues);
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -180,6 +192,11 @@ export function eventDetail(payload: unknown): EventDetail | null {
       }
       return { kind: REVIEW_LOGIN_EVENT, outcome, count: null };
     }
+    // The connect's permission names (`scopes`) stay on the server.
+    case FACEBOOK_PAGE_EVENT:
+      return (p.via === "connect" || p.via === "check") && isFacebookPageStatus(p.status)
+        ? { kind: FACEBOOK_PAGE_EVENT, via: p.via, account, status: p.status, page: text(p.page) }
+        : null;
     default:
       return null;
   }

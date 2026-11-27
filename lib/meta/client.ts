@@ -1381,21 +1381,140 @@ export async function subscribeInstagramAccountToWebhooks(
 }
 
 /**
- * When a Unified login token expires, or null if it never does. The expiry is
- * set by the login configuration, so it is read from the token rather than
- * assumed. Asked with the app's own token, which debug_token accepts for any
- * token the app issued.
+ * What debug_token says about a Unified login token: when it expires (null if
+ * it never does) and the permissions it holds (null when Meta does not list
+ * them). The expiry is set by the login configuration, so it is read from the
+ * token rather than assumed. One call, asked with the app's own token, which
+ * debug_token accepts for any token the app issued.
  */
-export async function getUnifiedTokenExpiry(
+export async function getUnifiedTokenInfo(
   accessToken: string,
   appId: string,
   appSecret: string
-): Promise<Date | null> {
+): Promise<{ expiresAt: Date | null; scopes: string[] | null }> {
   const data = (await debugToken(accessToken, `${appId}|${appSecret}`)) as {
-    data?: { expires_at?: number };
+    data?: { expires_at?: number; scopes?: unknown };
   };
   const expiresAt = data.data?.expires_at;
-  return expiresAt ? new Date(expiresAt * 1000) : null;
+  const scopes = data.data?.scopes;
+  return {
+    expiresAt: expiresAt ? new Date(expiresAt * 1000) : null,
+    scopes: Array.isArray(scopes)
+      ? scopes.filter((scope): scope is string => typeof scope === "string")
+      : null,
+  };
+}
+
+// --- Facebook Pages (B4, pages_show_list) --------------------------------
+
+/** A Facebook Page the login granted, and the Instagram account Meta links to it. */
+export interface GrantedFacebookPage {
+  id: string;
+  name: string;
+  /** The linked Instagram professional account's id, or null (none, or not readable). */
+  instagramAccountId: string | null;
+}
+
+export interface GrantedFacebookPages {
+  pages: GrantedFacebookPage[];
+  /** False when Meta refused the linked-account field and the Pages were read without it. */
+  linkReadable: boolean;
+  /** False when the read stopped at the page cap with more Pages left. */
+  complete: boolean;
+}
+
+/** How long one read of the granted Pages may take before it is given up. */
+const FACEBOOK_PAGES_TIMEOUT_MS = 15_000;
+/** At most this many page reads (100 Pages each) per call. */
+const FACEBOOK_PAGES_MAX_REQUESTS = 5;
+const FACEBOOK_PAGES_LIMIT = 100;
+
+// The answers that say a field is not allowed for this token: a permission
+// error (10, 200–299) or 100, which Meta also sends for a field it refuses.
+function isFieldRefusal(error: unknown): boolean {
+  if (!(error instanceof MetaApiError)) return false;
+  return (
+    error.code === 10 || error.code === 100 || (error.code >= 200 && error.code <= 299)
+  );
+}
+
+/**
+ * The Facebook Pages a Unified login granted (`GET /me/accounts`), each with
+ * the Instagram account Meta links to it. This is the app's use of
+ * pages_show_list: the callback reads it once per connect, the worker once a
+ * day per account (lib/instagram/facebook-page-check.ts).
+ *
+ * - The token goes in the Authorization header, never into a URL, so it is
+ *   in no `paging.next` either.
+ * - `fields` never asks for `access_token`: without `fields`, /me/accounts
+ *   returns each Page's own token. The body is never logged.
+ * - Up to 5 reads of 100 Pages; `complete` is false when more are left.
+ * - When the first read is refused (10, 100, 200–299), one more read with
+ *   `fields=id,name` keeps the call and the Page names should Meta hide the
+ *   linked account without pages_read_engagement: `linkReadable` false. Any
+ *   other error, or a refused second read, is thrown.
+ *
+ * An empty list is no error: it is what a token without any Page gets, and
+ * also one whose Page was not selected in Meta's dialog.
+ */
+export async function getGrantedFacebookPages(
+  auth: MetaAuth
+): Promise<GrantedFacebookPages> {
+  if (!isUnified(auth)) {
+    throw new Error("Facebook Pages can only be read with a Unified login token");
+  }
+  const headers = { Authorization: `Bearer ${tokenOf(auth)}` };
+  type PagesPage = {
+    data?: Array<{
+      id?: unknown;
+      name?: unknown;
+      instagram_business_account?: { id?: unknown } | null;
+    }>;
+    paging?: { next?: string };
+  };
+  const read = async (url: string): Promise<PagesPage> =>
+    handleResponse<PagesPage>(
+      await metaFetch(auth, url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(FACEBOOK_PAGES_TIMEOUT_MS),
+      })
+    );
+  const firstUrl = (fields: string) => {
+    const url = new URL(`${facebookGraphBase()}/me/accounts`);
+    url.searchParams.set("fields", fields);
+    url.searchParams.set("limit", String(FACEBOOK_PAGES_LIMIT));
+    return url.toString();
+  };
+
+  let linkReadable = true;
+  let page: PagesPage;
+  try {
+    page = await read(firstUrl("id,name,instagram_business_account"));
+  } catch (error) {
+    if (!isFieldRefusal(error)) throw error;
+    linkReadable = false;
+    page = await read(firstUrl("id,name"));
+  }
+
+  const pages: GrantedFacebookPage[] = [];
+  for (let requests = 1; ; requests++) {
+    for (const entry of page.data ?? []) {
+      if (typeof entry?.id !== "string" || entry.id === "") continue;
+      const linked = linkReadable ? entry.instagram_business_account?.id : undefined;
+      pages.push({
+        id: entry.id,
+        name: typeof entry.name === "string" && entry.name !== "" ? entry.name : entry.id,
+        instagramAccountId: typeof linked === "string" && linked !== "" ? linked : null,
+      });
+    }
+    const next = nextPage(auth, page.paging?.next);
+    if (next === null) return { pages, linkReadable, complete: true };
+    if (requests >= FACEBOOK_PAGES_MAX_REQUESTS) {
+      return { pages, linkReadable, complete: false };
+    }
+    page = await read(next);
+  }
 }
 
 export async function debugToken(inputToken: string, accessToken: string) {

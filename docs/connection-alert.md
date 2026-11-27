@@ -136,6 +136,9 @@ An Instagram account linked to a Facebook Page gets its messaging webhooks
 Without it comments still arrive, but nothing after the first DM does, and
 no check reports it. The login configuration therefore needs the asset type
 Pages and the permissions `pages_show_list` and `pages_read_engagement`.
+Settings shows under each account whether the app has its Page ("Facebook
+Page: …"), read at every connect and again once a day by the worker
+([Instagram connect](instagram-connect.md)).
 
 ## The catch-up
 
