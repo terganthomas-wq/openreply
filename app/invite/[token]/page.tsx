@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import InvitationAcceptCard from "@/components/invitation-accept-card";
 import { auth } from "@/lib/auth";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { prisma } from "@/lib/db/client";
 
 type InvitePageProps = {
@@ -13,7 +14,7 @@ type InvitePageProps = {
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getI18n();
   return {
-    title: t("Accept Workspace Invitation - OpenReply"),
+    title: t("Accept workspace invitation - {product}", { product: PRODUCT_NAME }),
     robots: { index: false, follow: false },
   };
 }
@@ -41,7 +42,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-5 py-12">
         <Link href="/" className="mb-8 text-sm font-bold text-cyan-100">
-          OpenReply
+          {PRODUCT_NAME}
         </Link>
         <section className="border border-white/10 bg-white/[0.035] p-8">
           <p className="text-xs font-semibold uppercase tracking-wide text-cyan-100">

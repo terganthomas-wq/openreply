@@ -25,6 +25,7 @@ import {
 } from "../lib/instagram/catch-up-report";
 import { EMPTY_SKIPPED } from "../lib/instagram/catch-up-state";
 import { eventDetail } from "../lib/ops/event-details";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const DAY = 24 * 60 * 60_000;
 const NOW = new Date("2026-11-26T08:00:00.000Z").getTime();
@@ -125,7 +126,7 @@ describe("the catch-up in Diagnostics", () => {
     expect(html).toMatch(/Unterbrochen von 25\.11\.2026, \d\d:\d\d bis 25\.11\.2026, \d\d:\d\d\./);
     expect(html).toContain("Kommentare, die ihre DM jetzt nachgeholt bekommen: 3");
     expect(html).toContain(
-      "Diese Kommentare hast du in der Zwischenzeit selbst beantwortet. Deshalb hat OpenReply ihnen keine automatische DM geschickt:"
+      `Diese Kommentare hast du in der Zwischenzeit selbst beantwortet. Deshalb hat ${PRODUCT_NAME} ihnen keine automatische DM geschickt:`
     );
     expect(html).toContain("@anna");
     expect(html).toContain("Guide bitte");
@@ -203,7 +204,7 @@ describe("the texts", () => {
     "Lost from {from} to {to}.",
     "Comments that get their DM now: {count}",
     "Not every post could be checked. Look on the Comments page whether anyone is still waiting for a DM.",
-    "You answered these comments yourself in the meantime, so OpenReply sent them no automatic DM:",
+    "You answered these comments yourself in the meantime, so {product} sent them no automatic DM:",
     "If one of them should still get the DM, send it on the Comments page with “Send DM”.",
     "None of the comments of that time had an answer from you.",
     "and {count} more",

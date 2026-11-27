@@ -1,10 +1,11 @@
+import { PRODUCT_NAME } from "@/lib/brand";
 import { getI18n } from "@/lib/i18n/server";
 import Link from "next/link";
 
 export async function generateMetadata() {
   const { t } = await getI18n();
   return {
-    title: t("Check your email - OpenReply"),
+    title: t("Check your email - {product}", { product: PRODUCT_NAME }),
     description: t("A sign-in link was sent to your email."),
   };
 }
@@ -16,7 +17,7 @@ export default async function VerifyRequestPage() {
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <h1 className="text-2xl font-semibold text-foreground">
-            OpenReply
+            {PRODUCT_NAME}
           </h1>
         </div>
 

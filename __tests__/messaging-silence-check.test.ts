@@ -51,6 +51,7 @@ import {
   resetMessagingSilenceMailWarnings,
   sendMessagingSilenceAllClear,
 } from "../lib/ops/messaging-silence-alert";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const IG = "ig_1";
 const MINUTE = 60_000;
@@ -589,8 +590,8 @@ describe("the end of a silence", () => {
       messagingAllClearSentAt: at("2026-11-26T12:00:00Z"),
     });
     expect(sent.map((message) => message.subject)).toEqual([
-      "Entwarnung: Instagram gibt wieder Button-Tipps an OpenReply weiter",
-      "Entwarnung: Instagram gibt wieder Button-Tipps an OpenReply weiter",
+      `Entwarnung: Instagram gibt wieder Button-Tipps an ${PRODUCT_NAME} weiter`,
+      `Entwarnung: Instagram gibt wieder Button-Tipps an ${PRODUCT_NAME} weiter`,
     ]);
     expect(sent[0].text).toContain(
       "Die Störung dauerte etwa 21 Stunden und 15 Minuten: vom 25.11.2026 um 14:15 Uhr bis zum 26.11.2026 um 11:30 Uhr."
@@ -734,7 +735,7 @@ describe("the e-mails, by A1's rules", () => {
     await check(SECOND_CHECK + 24 * HOUR);
     expect(sent).toHaveLength(4);
     expect(sent[2].subject).toBe(
-      "Erinnerung: Instagram gibt noch immer keine Button-Tipps an OpenReply weiter"
+      `Erinnerung: Instagram gibt noch immer keine Button-Tipps an ${PRODUCT_NAME} weiter`
     );
     expect(sent[2].text).toContain("Das ist die Erinnerung: Seit über 24 Stunden ist nichts davon angekommen.");
     expect(events("messaging-alert").at(-1)?.payload).toMatchObject({ reminder: true });
@@ -805,12 +806,12 @@ describe("the e-mails, by A1's rules", () => {
     const { subject, text, html } = sent[0];
     expect(subject).toBe("Instagram gibt keine Button-Tipps weiter: Nach der ersten DM passiert nichts");
     for (const line of [
-      "Instagram gibt gerade keine Button-Tipps, DMs und Lesebestätigungen an OpenReply weiter. Kommentare kommen an, aber nach der ersten DM passiert nichts.",
+      `Instagram gibt gerade keine Button-Tipps, DMs und Lesebestätigungen an ${PRODUCT_NAME} weiter. Kommentare kommen an, aber nach der ersten DM passiert nichts.`,
       "Seit dem 25.11.2026 um 14:15 Uhr ist für dein Instagram-Konto @thomas.tergan nichts davon angekommen, obwohl seitdem mehrere Leute deine erste DM bekommen haben.",
       "- Instagram wurde mit einer Facebook-Seite verknüpft oder davon getrennt. Dann beim Neu verbinden die Seite mit auswählen.",
       "- In Instagram ist „Zugriff auf Nachrichten erlauben“ ausgeschaltet.",
       "- In der Meta Business Suite ist unter „Weiterleiten von Unterhaltungen“ eine andere App als Standard für Instagram eingetragen.",
-      "1. Öffne die Einstellungen von OpenReply: https://dm.example.test/settings",
+      `1. Öffne die Einstellungen von ${PRODUCT_NAME}: https://dm.example.test/settings`,
       "2. Tippe auf „Neu verbinden“ und melde dich bei Meta an.",
     ]) {
       expect(text).toContain(line);

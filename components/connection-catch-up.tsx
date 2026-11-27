@@ -10,6 +10,7 @@
  */
 
 import Link from "next/link";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { useI18n } from "@/lib/i18n/provider";
 import type { CatchUpReport } from "@/lib/instagram/catch-up-report";
 import { formatIncidentTime } from "@/lib/instagram/connection-incident";
@@ -69,7 +70,8 @@ export default function ConnectionCatchUpReport({
                     <div className="mt-2">
                       <p>
                         {t(
-                          "You answered these comments yourself in the meantime, so OpenReply sent them no automatic DM:"
+                          "You answered these comments yourself in the meantime, so {product} sent them no automatic DM:",
+                          { product: PRODUCT_NAME }
                         )}
                       </p>
                       <ul className="mt-2 space-y-2">

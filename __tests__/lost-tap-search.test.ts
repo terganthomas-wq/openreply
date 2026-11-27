@@ -77,6 +77,7 @@ import type { MailMessage, MailTransport } from "../lib/ops/mail";
 import { resetMailWarnings } from "../lib/ops/mail";
 import { resetMessagingSilenceMailWarnings } from "../lib/ops/messaging-silence-alert";
 import { pausedRunAt } from "../lib/queue/account-pause";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const IG = "ig_1";
 const MINUTE = 60_000;
@@ -527,7 +528,7 @@ describe("taps answered by hand, buttons that say the same, and DMs from before 
       listed: [{ username: "anna", campaign: "Guide Schimmel", tappedAt: "2026-11-25T20:51:10.000Z", reason: "replied" }],
     });
     expect(sent[0].text).toContain(
-      "- @anna, Kampagne „Guide Schimmel“, getippt am 25.11.2026 um 21:51 Uhr: Danach kam von deinem Konto eine Nachricht, die nicht OpenReply geschickt hat. Damit nichts doppelt ankommt, macht OpenReply hier nicht weiter."
+      `- @anna, Kampagne „Guide Schimmel“, getippt am 25.11.2026 um 21:51 Uhr: Danach kam von deinem Konto eine Nachricht, die nicht ${PRODUCT_NAME} geschickt hat. Damit nichts doppelt ankommt, macht ${PRODUCT_NAME} hier nicht weiter.`
     );
   });
 
@@ -1197,11 +1198,11 @@ describe("the end", () => {
     });
     expect(sent.map((message) => message.to).sort()).toEqual(["admin@example.test", "owner@example.test"]);
     const { subject, text, html } = sent[0];
-    expect(subject).toBe("Entwarnung: Instagram gibt wieder Button-Tipps an OpenReply weiter");
+    expect(subject).toBe(`Entwarnung: Instagram gibt wieder Button-Tipps an ${PRODUCT_NAME} weiter`);
     for (const line of [
       "Die Störung dauerte etwa 21 Stunden und 15 Minuten: vom 25.11.2026 um 14:15 Uhr bis zum 26.11.2026 um 11:30 Uhr.",
-      "2 Leute haben in dieser Zeit auf den Button in deiner ersten DM getippt, ohne dass der Tipp ankam. OpenReply hat das in den Unterhaltungen gefunden und macht bei ihnen jetzt nach und nach weiter, als wäre der Tipp gleich angekommen, etwa bei einer Person alle 2,5 Minuten.",
-      "Bei 1 Person, die in dieser Zeit getippt hat, konnte OpenReply nicht mehr weitermachen:",
+      `2 Leute haben in dieser Zeit auf den Button in deiner ersten DM getippt, ohne dass der Tipp ankam. ${PRODUCT_NAME} hat das in den Unterhaltungen gefunden und macht bei ihnen jetzt nach und nach weiter, als wäre der Tipp gleich angekommen, etwa bei einer Person alle 2,5 Minuten.`,
+      `Bei 1 Person, die in dieser Zeit getippt hat, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`,
       "- @gerd, Kampagne „Guide Schimmel“, getippt am 25.11.2026 um 14:21 Uhr: Instagram erlaubt eine Antwort nur bis 24 Stunden nach dem Tipp.",
       "Schau dir die Unterhaltung am besten selbst in Instagram an und schick der Person, worum sie gebeten hat, falls sie es noch nicht hat.",
       "Bei 1 Person ging es nach der Störung von selbst weiter, zum Beispiel weil sie noch einmal getippt hat.",
@@ -1209,7 +1210,7 @@ describe("the end", () => {
     ]) {
       expect(text).toContain(line);
     }
-    expect(text).not.toContain("konnte OpenReply nicht nachsehen");
+    expect(text).not.toContain(`konnte ${PRODUCT_NAME} nicht nachsehen`);
     expect(`${subject}\n${text}`).not.toMatch(FORMAL);
     expect(html).toContain("@gerd, Kampagne „Guide Schimmel“");
     // No id, no tracking.
@@ -1230,10 +1231,10 @@ describe("the end", () => {
       conversation(`p_${n}`, at);
     }
     expect(await run(NOW, { NEXTAUTH_URL: "https://dm.example.test" })).toBe("done");
-    expect(sent[0].subject).toBe("All-clear: Instagram passes button taps on to OpenReply again");
-    expect(sent[0].text).toContain("In the conversations OpenReply could look at, no button tap got lost in that time.");
+    expect(sent[0].subject).toBe(`All-clear: Instagram passes button taps on to ${PRODUCT_NAME} again`);
+    expect(sent[0].text).toContain(`In the conversations ${PRODUCT_NAME} could look at, no button tap got lost in that time.`);
     expect(sent[0].text).toContain("50 people got your first DM in that time but did not tap the button.");
-    expect(sent[0].text).toContain("OpenReply could not look at the conversations of 2 people. Check them yourself in Instagram.");
+    expect(sent[0].text).toContain(`${PRODUCT_NAME} could not look at the conversations of 2 people. Check them yourself in Instagram.`);
     expect(state.db.events.find((item) => item.payload?.kind === "messaging-tap-search")?.level).toBe("WARNING");
   });
 });
@@ -1269,7 +1270,7 @@ describe("two silences close together", () => {
       "Schon davor kam einmal nichts an: vom 25.11.2026 um 14:15 Uhr bis zum 26.11.2026 um 11:30 Uhr, etwa 21 Stunden und 15 Minuten."
     );
     // Its taps are from the first silence: "in these times", not "in this one".
-    expect(text).toContain("Bei 2 Leuten, die in diesen Zeiten getippt haben, konnte OpenReply nicht mehr weitermachen:");
+    expect(text).toContain(`Bei 2 Leuten, die in diesen Zeiten getippt haben, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`);
     expect(text).not.toContain("in dieser Zeit");
   });
 

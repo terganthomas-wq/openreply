@@ -15,6 +15,7 @@
  * Pure: no database, no clock, no environment.
  */
 
+import { PRODUCT_NAME } from "@/lib/brand";
 import type { CatchUpSkipped, OwnerAnsweredComment } from "@/lib/instagram/catch-up-state";
 import {
   CATCH_UP_MAX_POSTS,
@@ -101,7 +102,7 @@ interface Copy {
 
 const COPY: Record<AlertLocale, Copy> = {
   de: {
-    subject: "Instagram-Verbindung wieder da: OpenReply sendet wieder DMs",
+    subject: `Instagram-Verbindung wieder da: ${PRODUCT_NAME} sendet wieder DMs`,
     greeting: "Hallo,",
     lead: (account) => `die Verbindung zu deinem Instagram-Konto ${account} ist wieder da.`,
     downtime: ({ duration, from, to }) =>
@@ -110,47 +111,47 @@ const COPY: Record<AlertLocale, Copy> = {
         : `Die Unterbrechung dauerte etwa ${duration}: vom ${from.date} um ${from.time} Uhr bis zum ${to.date} um ${to.time} Uhr.`,
     queued: (count) =>
       count === 0
-        ? "OpenReply hat die Kommentare aus dieser Zeit durchgesehen: Für keinen davon musste eine DM nachgeholt werden."
+        ? `${PRODUCT_NAME} hat die Kommentare aus dieser Zeit durchgesehen: Für keinen davon musste eine DM nachgeholt werden.`
         : count === 1
-          ? "OpenReply hat die Kommentare aus dieser Zeit durchgesehen: 1 Kommentar mit deinen Keywords bekommt seine DM jetzt."
-          : `OpenReply hat die Kommentare aus dieser Zeit durchgesehen: ${count} Kommentare mit deinen Keywords bekommen ihre DM jetzt nach und nach, etwa eine alle ${catchUpSpacingWords("de")}.`,
+          ? `${PRODUCT_NAME} hat die Kommentare aus dieser Zeit durchgesehen: 1 Kommentar mit deinen Keywords bekommt seine DM jetzt.`
+          : `${PRODUCT_NAME} hat die Kommentare aus dieser Zeit durchgesehen: ${count} Kommentare mit deinen Keywords bekommen ihre DM jetzt nach und nach, etwa eine alle ${catchUpSpacingWords("de")}.`,
     answeredIntro: (count) =>
       count === 1
-        ? "Auf einen Kommentar hast du in der Zwischenzeit selbst geantwortet. OpenReply schickt ihm keine automatische DM, falls du den Guide schon von Hand geschickt hast:"
-        : `Auf diese ${count} Kommentare hast du in der Zwischenzeit selbst geantwortet. OpenReply schickt ihnen keine automatische DM, falls du den Guide schon von Hand geschickt hast:`,
+        ? `Auf einen Kommentar hast du in der Zwischenzeit selbst geantwortet. ${PRODUCT_NAME} schickt ihm keine automatische DM, falls du den Guide schon von Hand geschickt hast:`
+        : `Auf diese ${count} Kommentare hast du in der Zwischenzeit selbst geantwortet. ${PRODUCT_NAME} schickt ihnen keine automatische DM, falls du den Guide schon von Hand geschickt hast:`,
     noName: "(ohne Namen)",
     answeredItem: ({ author, date, time, text }) =>
       `${author} am ${date} um ${time} Uhr: „${text}“`,
     post: "Beitrag ansehen",
     more: (count) =>
       count === 1
-        ? "… und 1 weiterer, den du in der Diagnose von OpenReply findest."
-        : `… und ${count} weitere, die du in der Diagnose von OpenReply findest.`,
+        ? `… und 1 weiterer, den du in der Diagnose von ${PRODUCT_NAME} findest.`
+        : `… und ${count} weitere, die du in der Diagnose von ${PRODUCT_NAME} findest.`,
     sendByHand: (url) =>
       url
         ? `Soll jemand davon die DM doch noch bekommen? Dann schick sie auf der Seite „Kommentare“ mit „DM senden“: ${url}`
-        : "Soll jemand davon die DM doch noch bekommen? Dann schick sie in OpenReply auf der Seite „Kommentare“ mit „DM senden“.",
+        : `Soll jemand davon die DM doch noch bekommen? Dann schick sie in ${PRODUCT_NAME} auf der Seite „Kommentare“ mit „DM senden“.`,
     openComments: "Kommentare öffnen",
-    olderPosts: `Beiträge, die älter sind als deine neuesten ${CATCH_UP_MAX_POSTS}, hat OpenReply nicht durchgesehen.`,
+    olderPosts: `Beiträge, die älter sind als deine neuesten ${CATCH_UP_MAX_POSTS}, hat ${PRODUCT_NAME} nicht durchgesehen.`,
     postsSkipped: (count) =>
       count === 1
-        ? "Bei 1 Beitrag konnte OpenReply die Kommentare nicht vollständig lesen."
-        : `Bei ${count} Beiträgen konnte OpenReply die Kommentare nicht vollständig lesen.`,
-    gaveUp: "Das Nachholen hat zu lange gedauert: OpenReply hat es nach 24 Stunden beendet, ohne alles durchzusehen.",
+        ? `Bei 1 Beitrag konnte ${PRODUCT_NAME} die Kommentare nicht vollständig lesen.`
+        : `Bei ${count} Beiträgen konnte ${PRODUCT_NAME} die Kommentare nicht vollständig lesen.`,
+    gaveUp: `Das Nachholen hat zu lange gedauert: ${PRODUCT_NAME} hat es nach 24 Stunden beendet, ohne alles durchzusehen.`,
     tooOld: (count) =>
       count === 1
         ? "1 Kommentar war älter als 7 Tage. Darauf erlaubt Instagram keine DM mehr."
         : `${count} Kommentare waren älter als 7 Tage. Darauf erlaubt Instagram keine DM mehr.`,
     notQueued: (count) =>
       count === 1
-        ? "1 weiteren Kommentar hat OpenReply nicht mehr eingeplant, weil es schon zu viele waren."
-        : `${count} weitere Kommentare hat OpenReply nicht mehr eingeplant, weil es schon zu viele waren.`,
+        ? `1 weiteren Kommentar hat ${PRODUCT_NAME} nicht mehr eingeplant, weil es schon zu viele waren.`
+        : `${count} weitere Kommentare hat ${PRODUCT_NAME} nicht mehr eingeplant, weil es schon zu viele waren.`,
     checkByHand: (url) =>
       url
         ? `Schau auf der Seite „Kommentare“ nach, ob noch jemand auf eine DM wartet: ${url}`
-        : "Schau in OpenReply auf der Seite „Kommentare“ nach, ob noch jemand auf eine DM wartet.",
+        : `Schau in ${PRODUCT_NAME} auf der Seite „Kommentare“ nach, ob noch jemand auf eine DM wartet.`,
     footer:
-      "Diese E-Mail hat deine OpenReply-Installation automatisch geschickt. Was nachgeholt wurde, siehst du auch in der Diagnose.",
+      `Diese E-Mail hat dir ${PRODUCT_NAME} automatisch geschickt. Was nachgeholt wurde, siehst du auch in der Diagnose.`,
     duration: {
       minutes: (count) => `${count} ${count === 1 ? "Minute" : "Minuten"}`,
       hours: (count) => `${count} ${count === 1 ? "Stunde" : "Stunden"}`,
@@ -159,7 +160,7 @@ const COPY: Record<AlertLocale, Copy> = {
     },
   },
   en: {
-    subject: "Instagram connection is back: OpenReply is sending DMs again",
+    subject: `Instagram connection is back: ${PRODUCT_NAME} is sending DMs again`,
     greeting: "Hello,",
     lead: (account) => `The connection to your Instagram account ${account} is back.`,
     downtime: ({ duration, from, to }) =>
@@ -168,47 +169,47 @@ const COPY: Record<AlertLocale, Copy> = {
         : `It was lost for about ${duration}: from ${from.date}, ${from.time} UTC to ${to.date}, ${to.time} UTC.`,
     queued: (count) =>
       count === 0
-        ? "OpenReply went through the comments of that time: none of them needed a DM caught up."
+        ? `${PRODUCT_NAME} went through the comments of that time: none of them needed a DM caught up.`
         : count === 1
-          ? "OpenReply went through the comments of that time: 1 comment with your keywords gets its DM now."
-          : `OpenReply went through the comments of that time: ${count} comments with your keywords get their DM now, one after the other, about one every ${catchUpSpacingWords("en")}.`,
+          ? `${PRODUCT_NAME} went through the comments of that time: 1 comment with your keywords gets its DM now.`
+          : `${PRODUCT_NAME} went through the comments of that time: ${count} comments with your keywords get their DM now, one after the other, about one every ${catchUpSpacingWords("en")}.`,
     answeredIntro: (count) =>
       count === 1
-        ? "You answered one comment yourself in the meantime. OpenReply sends it no automatic DM, in case you already sent the guide by hand:"
-        : `You answered these ${count} comments yourself in the meantime. OpenReply sends them no automatic DM, in case you already sent the guide by hand:`,
+        ? `You answered one comment yourself in the meantime. ${PRODUCT_NAME} sends it no automatic DM, in case you already sent the guide by hand:`
+        : `You answered these ${count} comments yourself in the meantime. ${PRODUCT_NAME} sends them no automatic DM, in case you already sent the guide by hand:`,
     noName: "(no name)",
     answeredItem: ({ author, date, time, text }) =>
       `${author} on ${date}, ${time} UTC: “${text}”`,
     post: "View post",
     more: (count) =>
       count === 1
-        ? "… and 1 more, which you find in OpenReply's Diagnostics."
-        : `… and ${count} more, which you find in OpenReply's Diagnostics.`,
+        ? `… and 1 more, which you find in ${PRODUCT_NAME}'s Diagnostics.`
+        : `… and ${count} more, which you find in ${PRODUCT_NAME}'s Diagnostics.`,
     sendByHand: (url) =>
       url
         ? `Should one of them get the DM after all? Send it on the Comments page with “Send DM”: ${url}`
-        : "Should one of them get the DM after all? Send it on the Comments page in OpenReply with “Send DM”.",
+        : `Should one of them get the DM after all? Send it on the Comments page in ${PRODUCT_NAME} with “Send DM”.`,
     openComments: "Open comments",
-    olderPosts: `OpenReply did not go through posts older than your newest ${CATCH_UP_MAX_POSTS}.`,
+    olderPosts: `${PRODUCT_NAME} did not go through posts older than your newest ${CATCH_UP_MAX_POSTS}.`,
     postsSkipped: (count) =>
       count === 1
-        ? "OpenReply could not read all comments of 1 post."
-        : `OpenReply could not read all comments of ${count} posts.`,
-    gaveUp: "The catch-up took too long: OpenReply ended it after 24 hours without going through everything.",
+        ? `${PRODUCT_NAME} could not read all comments of 1 post.`
+        : `${PRODUCT_NAME} could not read all comments of ${count} posts.`,
+    gaveUp: `The catch-up took too long: ${PRODUCT_NAME} ended it after 24 hours without going through everything.`,
     tooOld: (count) =>
       count === 1
         ? "1 comment was older than 7 days. Instagram allows no DM for it any more."
         : `${count} comments were older than 7 days. Instagram allows no DM for them any more.`,
     notQueued: (count) =>
       count === 1
-        ? "OpenReply did not plan 1 more comment, as there were too many already."
-        : `OpenReply did not plan ${count} more comments, as there were too many already.`,
+        ? `${PRODUCT_NAME} did not plan 1 more comment, as there were too many already.`
+        : `${PRODUCT_NAME} did not plan ${count} more comments, as there were too many already.`,
     checkByHand: (url) =>
       url
         ? `Check the Comments page for anyone still waiting for a DM: ${url}`
-        : "Check the Comments page in OpenReply for anyone still waiting for a DM.",
+        : `Check the Comments page in ${PRODUCT_NAME} for anyone still waiting for a DM.`,
     footer:
-      "This e-mail was sent automatically by your OpenReply installation. Diagnostics also shows what was caught up.",
+      `This e-mail was sent to you automatically by ${PRODUCT_NAME}. Diagnostics also shows what was caught up.`,
     duration: {
       minutes: (count) => `${count} ${count === 1 ? "minute" : "minutes"}`,
       hours: (count) => `${count} ${count === 1 ? "hour" : "hours"}`,

@@ -13,6 +13,7 @@
  * Pure: no database, no clock, no environment.
  */
 
+import { PRODUCT_NAME } from "@/lib/brand";
 import type { ConnectionLostKind } from "@/lib/instagram/connection-incident";
 
 export type AlertLocale = "de" | "en";
@@ -59,13 +60,13 @@ interface Copy {
 const COPY: Record<AlertLocale, Copy> = {
   de: {
     subject: {
-      alert: "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs",
+      alert: `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`,
       reminder:
-        "Erinnerung: Instagram-Verbindung noch unterbrochen, OpenReply sendet weiter keine DMs",
+        `Erinnerung: Instagram-Verbindung noch unterbrochen, ${PRODUCT_NAME} sendet weiter keine DMs`,
     },
     greeting: "Hallo,",
     lead: ({ date, time, account }) =>
-      `seit dem ${date} um ${time} Uhr erreicht OpenReply dein Instagram-Konto ${account} nicht mehr.`,
+      `seit dem ${date} um ${time} Uhr erreicht ${PRODUCT_NAME} dein Instagram-Konto ${account} nicht mehr.`,
     reminderLead:
       "Das ist die Erinnerung: Die Verbindung ist seit über 24 Stunden unterbrochen.",
     meaningTitle: "Was das heißt:",
@@ -76,9 +77,9 @@ const COPY: Record<AlertLocale, Copy> = {
     ],
     reasonLabel: "Meta meldet:",
     reasons: {
-      token: "Der Zugang von OpenReply zu deinem Konto ist abgelaufen oder wurde widerrufen.",
-      permission: "OpenReply fehlen Berechtigungen für dein Konto.",
-      missing: "OpenReply hat keinen Zugriff mehr auf dein Instagram-Konto.",
+      token: `Der Zugang von ${PRODUCT_NAME} zu deinem Konto ist abgelaufen oder wurde widerrufen.`,
+      permission: `${PRODUCT_NAME} fehlen Berechtigungen für dein Konto.`,
+      missing: `${PRODUCT_NAME} hat keinen Zugriff mehr auf dein Instagram-Konto.`,
       unknown: "Meta lehnt den Zugriff auf dein Konto ab.",
     },
     causesTitle: "Meistens steckt eine dieser Änderungen dahinter:",
@@ -91,31 +92,31 @@ const COPY: Record<AlertLocale, Copy> = {
     fixTitle: "So verbindest du neu (dauert etwa zwei Minuten):",
     fixOpen: (url) =>
       url
-        ? `Öffne die Einstellungen von OpenReply: ${url}`
-        : "Öffne in OpenReply die Einstellungen.",
+        ? `Öffne die Einstellungen von ${PRODUCT_NAME}: ${url}`
+        : `Öffne in ${PRODUCT_NAME} die Einstellungen.`,
     fixSteps: [
       "Tippe auf „Neu verbinden“ oder „Mit eigener Meta-App verbinden“ und melde dich bei Meta an.",
       "Wähle dein Instagram-Konto und, falls es mit einer Facebook-Seite verknüpft ist, auch diese Seite. Erlaube alle Berechtigungen.",
     ],
     openSettings: "Einstellungen öffnen",
     catchUp:
-      "Danach holt OpenReply die Kommentare aus der Zwischenzeit von selbst nach.",
+      `Danach holt ${PRODUCT_NAME} die Kommentare aus der Zwischenzeit von selbst nach.`,
     footer: {
       alert:
-        "Diese E-Mail hat deine OpenReply-Installation automatisch geschickt. Ist die Verbindung in 24 Stunden noch unterbrochen, bekommst du einmal eine Erinnerung.",
+        `Diese E-Mail hat dir ${PRODUCT_NAME} automatisch geschickt. Ist die Verbindung in 24 Stunden noch unterbrochen, bekommst du einmal eine Erinnerung.`,
       reminder:
-        "Diese E-Mail hat deine OpenReply-Installation automatisch geschickt. Weitere Erinnerungen kommen nicht. Sobald die Verbindung wieder steht, bekommst du eine kurze Entwarnung; wie es steht, siehst du jederzeit im Dashboard.",
+        `Diese E-Mail hat dir ${PRODUCT_NAME} automatisch geschickt. Weitere Erinnerungen kommen nicht. Sobald die Verbindung wieder steht, bekommst du eine kurze Entwarnung; wie es steht, siehst du jederzeit im Dashboard.`,
     },
   },
   en: {
     subject: {
-      alert: "Instagram connection lost: OpenReply is not sending DMs right now",
+      alert: `Instagram connection lost: ${PRODUCT_NAME} is not sending DMs right now`,
       reminder:
-        "Reminder: Instagram connection still lost, OpenReply is still not sending DMs",
+        `Reminder: Instagram connection still lost, ${PRODUCT_NAME} is still not sending DMs`,
     },
     greeting: "Hello,",
     lead: ({ date, time, account }) =>
-      `Since ${date}, ${time} UTC, OpenReply can no longer reach your Instagram account ${account}.`,
+      `Since ${date}, ${time} UTC, ${PRODUCT_NAME} can no longer reach your Instagram account ${account}.`,
     reminderLead: "This is the reminder: the connection has been lost for more than 24 hours.",
     meaningTitle: "What this means:",
     meaning: [
@@ -125,9 +126,9 @@ const COPY: Record<AlertLocale, Copy> = {
     ],
     reasonLabel: "Meta says:",
     reasons: {
-      token: "OpenReply's access to your account has expired or was revoked.",
-      permission: "OpenReply is missing permissions for your account.",
-      missing: "OpenReply no longer has access to your Instagram account.",
+      token: `${PRODUCT_NAME}'s access to your account has expired or was revoked.`,
+      permission: `${PRODUCT_NAME} is missing permissions for your account.`,
+      missing: `${PRODUCT_NAME} no longer has access to your Instagram account.`,
       unknown: "Meta refuses access to your account.",
     },
     causesTitle: "Usually one of these changes is behind it:",
@@ -139,18 +140,18 @@ const COPY: Record<AlertLocale, Copy> = {
     ],
     fixTitle: "To reconnect (takes about two minutes):",
     fixOpen: (url) =>
-      url ? `Open OpenReply's settings: ${url}` : "Open the settings in OpenReply.",
+      url ? `Open ${PRODUCT_NAME}'s settings: ${url}` : `Open the settings in ${PRODUCT_NAME}.`,
     fixSteps: [
       "Tap “Reconnect” or “Connect using your own Meta app” and log in with Meta.",
       "Choose your Instagram account and, if it is linked to a Facebook Page, that Page too. Allow all permissions.",
     ],
     openSettings: "Open settings",
-    catchUp: "Afterwards OpenReply catches up on the comments of the meantime by itself.",
+    catchUp: `Afterwards ${PRODUCT_NAME} catches up on the comments of the meantime by itself.`,
     footer: {
       alert:
-        "This e-mail was sent automatically by your OpenReply installation. If the connection is still lost in 24 hours, you get one reminder.",
+        `This e-mail was sent to you automatically by ${PRODUCT_NAME}. If the connection is still lost in 24 hours, you get one reminder.`,
       reminder:
-        "This e-mail was sent automatically by your OpenReply installation. No further reminders follow. Once the connection is back, you get a short all-clear; the dashboard always shows where it stands.",
+        `This e-mail was sent to you automatically by ${PRODUCT_NAME}. No further reminders follow. Once the connection is back, you get a short all-clear; the dashboard always shows where it stands.`,
     },
   },
 };

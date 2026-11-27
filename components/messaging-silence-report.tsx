@@ -10,7 +10,8 @@
  * the search runs, it says so.
  */
 
-import type { StaticMessageKey } from "@/lib/i18n";
+import { PRODUCT_NAME } from "@/lib/brand";
+import type { MessageKey, StaticMessageKey } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 import { formatIncidentTime } from "@/lib/instagram/connection-incident";
 import type { ListedTap, LostTapResult } from "@/lib/instagram/lost-tap-state";
@@ -23,15 +24,18 @@ function hoursBetween(since: string, endedAt: string): number {
   return Math.max(1, Math.round((Date.parse(endedAt) - Date.parse(since)) / HOUR));
 }
 
-/** Why a tap was not continued, in the reader's language. */
+/**
+ * Why a tap was not continued, in the reader's language. Two of them name
+ * the product: every one is passed `{ product: PRODUCT_NAME }`.
+ */
 export const LISTED_REASON_TEXT = {
   window: "Instagram allows an answer only within 24 hours of the tap.",
   campaign: "The campaign is paused.",
   replied:
-    "After the tap a message came from your account that OpenReply did not send. So that nothing arrives twice, OpenReply does not continue here.",
+    "After the tap a message came from your account that {product} did not send. So that nothing arrives twice, {product} does not continue here.",
   unclear:
-    "Several of your campaigns have a button with this text. OpenReply cannot tell whether the tap was meant for this campaign.",
-} as const satisfies Record<ListedTap["reason"], StaticMessageKey>;
+    "Several of your campaigns have a button with this text. {product} cannot tell whether the tap was meant for this campaign.",
+} as const satisfies Record<ListedTap["reason"], MessageKey>;
 
 /** What to do about the people listed: one, or several. */
 export const LOOK_YOURSELF_TEXT = {
@@ -72,7 +76,9 @@ function SearchResult({ taps }: { taps: LostTapResult }) {
                 <p className="mt-1 break-words [overflow-wrap:anywhere]">
                   {t("Campaign “{campaign}”", { campaign: entry.campaign })}
                 </p>
-                <p className="mt-0.5 text-muted">{t(LISTED_REASON_TEXT[entry.reason])}</p>
+                <p className="mt-0.5 text-muted">
+                  {t(LISTED_REASON_TEXT[entry.reason], { product: PRODUCT_NAME })}
+                </p>
               </li>
             ))}
           </ul>
@@ -153,7 +159,8 @@ export default function MessagingSilenceReports({
               ) : (
                 <p className="mt-2 text-muted">
                   {t(
-                    "Whoever tapped the button in your first DM in that time got nothing: the tap did not reach OpenReply. In Instagram such a tap shows in the conversation as a message with the button's text."
+                    "Whoever tapped the button in your first DM in that time got nothing: the tap did not reach {product}. In Instagram such a tap shows in the conversation as a message with the button's text.",
+                    { product: PRODUCT_NAME }
                   )}
                 </p>
               )}

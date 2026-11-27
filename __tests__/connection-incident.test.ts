@@ -32,6 +32,7 @@ import {
   type ConnectionIncident,
 } from "../lib/instagram/connection-incident";
 import { eventDetail } from "../lib/ops/event-details";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const INCIDENT: ConnectionIncident = {
   accountId: "account_1",
@@ -103,10 +104,10 @@ describe("the banner above every page", () => {
     // The server knows no time zone: the time comes with the browser.
     expect(html).toContain("@thomas.tergan: Verbindung unterbrochen");
     expect(html).toContain(
-      "Meta gibt OpenReply keinen Zugriff mehr auf dieses Konto, zum Beispiel nachdem Instagram mit Facebook verknüpft oder davon getrennt wurde oder sich in deinem Unternehmensportfolio etwas geändert hat."
+      `Meta gibt ${PRODUCT_NAME} keinen Zugriff mehr auf dieses Konto, zum Beispiel nachdem Instagram mit Facebook verknüpft oder davon getrennt wurde oder sich in deinem Unternehmensportfolio etwas geändert hat.`
     );
     expect(html).toContain(
-      "OpenReply sendet gerade keine DMs: keine DMs zu Kommentaren, keine Antworten auf Button-Klicks, keine öffentlichen Antworten."
+      `${PRODUCT_NAME} sendet gerade keine DMs: keine DMs zu Kommentaren, keine Antworten auf Button-Klicks, keine öffentlichen Antworten.`
     );
     expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
     expect(RECONNECT_URL).toBe("/api/instagram/connect");
@@ -163,10 +164,10 @@ describe("the account on the settings page", () => {
     );
     expect(html).toMatch(/Verbindung unterbrochen seit 25\.11\.2026, \d\d:\d\d/);
     expect(html).toContain(
-      "Meta akzeptiert den Zugang von OpenReply zu diesem Konto nicht mehr, zum Beispiel nach einer Passwort- oder Sicherheitsänderung."
+      `Meta akzeptiert den Zugang von ${PRODUCT_NAME} zu diesem Konto nicht mehr, zum Beispiel nach einer Passwort- oder Sicherheitsänderung.`
     );
     expect(html).toContain(
-      "So behebst du es: Tippe auf „Neu verbinden“, melde dich bei Meta an, wähle dein Instagram-Konto und erlaube alle Berechtigungen. Danach holt OpenReply die Kommentare aus der Zwischenzeit nach."
+      `So behebst du es: Tippe auf „Neu verbinden“, melde dich bei Meta an, wähle dein Instagram-Konto und erlaube alle Berechtigungen. Danach holt ${PRODUCT_NAME} die Kommentare aus der Zwischenzeit nach.`
     );
     expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
     expect(html).not.toContain(">Verbunden<");
@@ -210,13 +211,13 @@ describe("the texts", () => {
     "Instagram connection lost",
     "@{account}: connection lost since {time}",
     "@{account}: connection lost",
-    "OpenReply is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies.",
+    "{product} is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies.",
     "Reconnect",
     "Ask your workspace owner or an admin to reconnect Instagram.",
     "Connection lost since {time}",
     "Connection lost",
     ...Object.values(CONNECTION_LOST_REASON_TEXT),
-    "To fix it: tap “Reconnect”, log in with Meta, choose your Instagram account and allow all permissions. OpenReply then catches up on the comments of the meantime.",
+    "To fix it: tap “Reconnect”, log in with Meta, choose your Instagram account and allow all permissions. {product} then catches up on the comments of the meantime.",
     "The connection to Instagram has been lost since {time}. Reconnect, then you can send DMs here again.",
     "The connection to Instagram is lost. Reconnect first.",
     "Alert e-mail sent: {time}",

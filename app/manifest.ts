@@ -1,14 +1,16 @@
 import type { MetadataRoute } from "next";
+import { PRODUCT_NAME } from "@/lib/brand";
 
-// Lets a self-hosted instance be installed to the home screen: on iOS via
-// Share -> "Add to Home Screen", on Android through the install prompt. It then
-// opens standalone, without browser chrome, which makes checking campaigns from
-// a phone practical.
+// Lets the dashboard be installed to the home screen: on iOS via Share ->
+// "Add to Home Screen", on Android through the install prompt. It then opens
+// standalone, without browser chrome, which makes checking campaigns from a
+// phone practical. The full product name on the home screen too (B9); some
+// phones cut a name this long.
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "OpenReply",
-    short_name: "OpenReply",
-    description: "Instagram comment-to-DM automation",
+    name: PRODUCT_NAME,
+    short_name: PRODUCT_NAME,
+    description: "Comment-to-DM automation",
     start_url: "/overview",
     display: "standalone",
     orientation: "portrait",

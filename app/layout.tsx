@@ -1,22 +1,17 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import { PRODUCT_NAME } from "@/lib/brand";
 import "./globals.css";
 
+// B9: the product's own name (lib/brand.ts) in the tab and on the home screen.
 export const metadata: Metadata = {
-  title: "OpenReply - Open source Instagram comment-to-DM automation",
+  title: PRODUCT_NAME,
   description:
-    "A free, self-hosted ManyChat alternative. Send an Instagram DM automatically when someone comments a keyword on your post or reel, using the official Meta API.",
-  keywords: [
-    "instagram automation",
-    "comment to DM",
-    "instagram private replies",
-    "social commerce",
-    "manychat alternative",
-  ],
+    "Automatic DMs when someone comments a keyword on your posts and reels, through the official Meta API.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    title: "OpenReply",
+    title: PRODUCT_NAME,
     statusBarStyle: "black-translucent",
   },
   icons: {

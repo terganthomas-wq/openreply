@@ -9,6 +9,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_LOST_REASON_TEXT,
@@ -85,14 +86,15 @@ export function ConnectionIncidentBanner({
                       })}
                 </span>{" "}
                 <span className="text-muted">
-                  {t(CONNECTION_LOST_REASON_TEXT[incident.reason])}
+                  {t(CONNECTION_LOST_REASON_TEXT[incident.reason], { product: PRODUCT_NAME })}
                 </span>
               </li>
             ))}
           </ul>
           <p className="mt-1 text-muted">
             {t(
-              "OpenReply is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies."
+              "{product} is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies.",
+              { product: PRODUCT_NAME }
             )}
           </p>
           {!canManage && (
@@ -126,17 +128,21 @@ export function ConnectionIncidentNotice({
           time: formatIncidentTime(incident.since, locale),
         })}
       </p>
-      <p className="text-foreground">{t(CONNECTION_LOST_REASON_TEXT[incident.reason])}</p>
+      <p className="text-foreground">
+        {t(CONNECTION_LOST_REASON_TEXT[incident.reason], { product: PRODUCT_NAME })}
+      </p>
       <p className="text-foreground">
         {t(
-          "OpenReply is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies."
+          "{product} is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies.",
+          { product: PRODUCT_NAME }
         )}
       </p>
       {canManage ? (
         <>
           <p className="text-muted">
             {t(
-              "To fix it: tap “Reconnect”, log in with Meta, choose your Instagram account and allow all permissions. OpenReply then catches up on the comments of the meantime."
+              "To fix it: tap “Reconnect”, log in with Meta, choose your Instagram account and allow all permissions. {product} then catches up on the comments of the meantime.",
+              { product: PRODUCT_NAME }
             )}
           </p>
           <ReconnectButton />

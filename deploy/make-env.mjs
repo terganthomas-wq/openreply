@@ -18,7 +18,7 @@ const dir = path.resolve(process.argv[2] ?? "zugangsdaten");
 const userFile = path.join(dir, "meine-zugangsdaten.env");
 const internFile = path.join(dir, ".intern.env");
 
-const TEMPLATE = `# Deine Zugangsdaten für OpenReply. Nur du füllst diese Datei aus.
+const TEMPLATE = `# Deine Zugangsdaten für sustainabim DM (basiert auf OpenReply). Nur du füllst diese Datei aus.
 # Nie in einen Chat kopieren und nie committen. Leer lassen, was noch fehlt.
 
 # Adresse der Web-App, ohne Schrägstrich am Ende, z. B. https://dm.deine-domain.de
@@ -152,7 +152,9 @@ if (metaSet > 0 && metaSet < META.length) {
 }
 const pick = (k) => (usable(k) ? u[k] : undefined);
 // Resend's shared test sender: without a domain of your own it delivers only
-// to the address of the Resend account itself, which is LOGIN_EMAIL.
+// to the address of the Resend account itself, which is LOGIN_EMAIL. Only the
+// address: the web app and the worker put the product's name in front of it
+// (productSender, lib/brand.ts).
 const EMAIL_ADDRESS = "onboarding@resend.dev";
 
 write(path.join(dir, "vercel.env"), [
@@ -164,7 +166,7 @@ write(path.join(dir, "vercel.env"), [
   ["DATABASE_URL", u.DATABASE_URL],
   ["REDIS_URL", u.REDIS_URL],
   ["RESEND_API_KEY", u.RESEND_API_KEY],
-  ["EMAIL_FROM", `OpenReply Login <${EMAIL_ADDRESS}>`],
+  ["EMAIL_FROM", EMAIL_ADDRESS],
   ["ALLOWED_EMAILS", u.LOGIN_EMAIL],
   ["META_GRAPH_API_VERSION", "v25.0"],
   ["META_APP_ID", pick("META_APP_ID")],
@@ -194,7 +196,7 @@ write(path.join(dir, "worker.env"), [
   // The worker e-mails the owners when the Instagram connection is lost
   // (A1), through Resend like the login e-mails, and in German.
   ["RESEND_API_KEY", u.RESEND_API_KEY],
-  ["EMAIL_FROM", `OpenReply <${EMAIL_ADDRESS}>`],
+  ["EMAIL_FROM", EMAIL_ADDRESS],
   ["DEFAULT_LOCALE", "de"],
   ["META_GRAPH_API_VERSION", "v25.0"],
   // Neon Free sleeps after 5 idle minutes and allows 100 CU-hours a month.

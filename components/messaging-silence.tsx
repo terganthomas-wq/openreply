@@ -9,20 +9,24 @@
  */
 
 import { ReconnectButton, useInBrowser } from "@/components/connection-incident";
-import type { StaticMessageKey } from "@/lib/i18n";
+import { PRODUCT_NAME } from "@/lib/brand";
+import type { MessageKey } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 import { formatIncidentTime } from "@/lib/instagram/connection-incident";
 import type { MessagingSilenceIncident } from "@/lib/instagram/messaging-silence-incident";
 
-/** What every place that shows a silence says, in the reader's language. */
+/**
+ * What every place that shows a silence says, in the reader's language.
+ * `what` names the product: it takes `{ product: PRODUCT_NAME }`.
+ */
 export const MESSAGING_SILENCE_TEXT = {
   title: "Instagram is not passing on button taps",
-  what: "Instagram is not passing button taps, DMs and read receipts on to OpenReply right now. Comments arrive, but nothing happens after the first DM.",
+  what: "Instagram is not passing button taps, DMs and read receipts on to {product} right now. Comments arrive, but nothing happens after the first DM.",
   causes:
     "Usually one of these is behind it: Instagram was linked to or unlinked from a Facebook Page (then select that Page too when you reconnect), “Allow access to messages” is switched off in Instagram, or another app is set as the default for Instagram under “Conversation routing” in the Business Suite.",
   fix: "To fix it: tap “Reconnect”, log in with Meta, choose your Instagram account and, if it is linked to a Facebook Page, that Page too, and allow all permissions. The notice goes away by itself as soon as a button tap, a DM or a read receipt arrives again.",
   askAdmin: "Ask your workspace owner or an admin to reconnect Instagram.",
-} as const satisfies Record<string, StaticMessageKey>;
+} as const satisfies Record<string, MessageKey>;
 
 /** Above every dashboard page while any account's messaging events are missing. */
 export function MessagingSilenceBanner({
@@ -56,7 +60,9 @@ export function MessagingSilenceBanner({
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-muted">{t(MESSAGING_SILENCE_TEXT.what)}</p>
+          <p className="mt-1 text-muted">
+            {t(MESSAGING_SILENCE_TEXT.what, { product: PRODUCT_NAME })}
+          </p>
           <p className="mt-1 text-muted">{t(MESSAGING_SILENCE_TEXT.causes)}</p>
           {!canManage && (
             <p className="mt-1 text-muted">{t(MESSAGING_SILENCE_TEXT.askAdmin)}</p>
@@ -88,7 +94,9 @@ export function MessagingSilenceNotice({
           time: formatIncidentTime(silence.since, locale),
         })}
       </p>
-      <p className="text-foreground">{t(MESSAGING_SILENCE_TEXT.what)}</p>
+      <p className="text-foreground">
+        {t(MESSAGING_SILENCE_TEXT.what, { product: PRODUCT_NAME })}
+      </p>
       <p className="text-foreground">{t(MESSAGING_SILENCE_TEXT.causes)}</p>
       {canManage ? (
         <>

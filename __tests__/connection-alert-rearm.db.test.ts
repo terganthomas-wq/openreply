@@ -39,6 +39,7 @@ import { resetConnectionAlertWarnings } from "../lib/ops/connection-alert";
 import { resetAllClearWarnings, sendConnectionAllClear } from "../lib/ops/connection-all-clear";
 import { resetMailWarnings } from "../lib/ops/mail";
 import { EMPTY_SKIPPED, type CatchUpResult } from "../lib/instagram/catch-up-state";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const schema = `alert_rearm_${randomBytes(4).toString("hex")}`;
@@ -214,8 +215,8 @@ describe.skipIf(!databaseUrl)("the alert after an all-clear on Postgres", () => 
   });
 
   it("alerts at once when the connection drops again after the all-clear, once in 24 hours", async () => {
-    const ALERT = "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs";
-    const BACK = "Instagram-Verbindung wieder da: OpenReply sendet wieder DMs";
+    const ALERT = `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`;
+    const BACK = `Instagram-Verbindung wieder da: ${PRODUCT_NAME} sendet wieder DMs`;
 
     // Incident 1: two lost checks, the alert.
     await check(T0, lost);

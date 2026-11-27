@@ -68,6 +68,7 @@ import { resetLatestMetaUsage } from "../lib/meta/usage";
 import type { MailMessage, MailTransport } from "../lib/ops/mail";
 import { resetMailWarnings } from "../lib/ops/mail";
 import { resetMessagingSilenceMailWarnings } from "../lib/ops/messaging-silence-alert";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const schema = `lost_taps_${randomBytes(4).toString("hex")}`;
@@ -455,7 +456,7 @@ describe.skipIf(!databaseUrl)("the search for lost taps on Postgres", () => {
     expect(sent[0].text).toContain(
       "Schon davor kam einmal nichts an: vom 25.11.2026 um 14:15 Uhr bis zum 26.11.2026 um 11:30 Uhr"
     );
-    expect(sent[0].text).toContain("Bei 1 Person, die in diesen Zeiten getippt hat, konnte OpenReply nicht mehr weitermachen:");
+    expect(sent[0].text).toContain(`Bei 1 Person, die in diesen Zeiten getippt hat, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`);
   });
 
   it("knows OpenReply's own DMs to a person: every DmLog row of theirs, and their offers by their contact", async () => {

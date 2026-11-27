@@ -1,8 +1,10 @@
+import type { Metadata } from "next";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { getI18n } from "@/lib/i18n/server";
 import { redirect } from "next/navigation";
 import DashboardShell from "@/components/dashboard-shell";
 import { auth } from "@/lib/auth";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser } from "@/lib/workspace";
 import { canManageWorkspace } from "@/lib/workspace-access";
@@ -15,10 +17,8 @@ import {
   type MessagingSilenceIncident,
 } from "@/lib/instagram/messaging-silence-incident";
 
-export async function generateMetadata() {
-  const { t } = await getI18n();
-  return { title: t("OpenReply - Open source Instagram comment-to-DM automation") };
-}
+// B9: every dashboard page carries the product's own name (lib/brand.ts).
+export const metadata: Metadata = { title: PRODUCT_NAME };
 
 export default async function DashboardLayout({
   children,

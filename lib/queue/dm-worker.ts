@@ -46,6 +46,10 @@ import {
   matchCommentToCampaign,
 } from "@/lib/automation/comment-match";
 import {
+  FOLLOW_BUTTON_FALLBACK,
+  FOLLOW_PROMPT_FALLBACK,
+} from "@/lib/campaigns/fallback-texts";
+import {
   MANUAL_MATCHED_KEYWORD,
   manualSendJobBase,
 } from "@/lib/comments/manual";
@@ -1461,10 +1465,9 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           postId: mediaId,
         });
       } else if (sendFollowPrompt) {
+        // B9: a campaign without its own text gets the neutral built-in one.
         const promptText = renderMessageWithoutLink({
-          message:
-            automation.followPromptMessage ||
-            "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over",
+          message: automation.followPromptMessage || FOLLOW_PROMPT_FALLBACK,
           commenterName,
         });
         await sendPrivateReplyWithButton({
@@ -1472,7 +1475,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           instagramAccountId: automation.instagramAccount.instagramId,
           commentId: commentId,
           text: promptText,
-          buttonTitle: automation.followPromptButtonLabel || "i'm following",
+          buttonTitle: automation.followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK,
           payload: `followcheck:${automation.id}`,
           postId: mediaId,
         });
@@ -2401,7 +2404,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         message:
           (secondRequest && automation.followPromptRetryMessage) ||
           automation.followPromptMessage ||
-          "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over",
+          FOLLOW_PROMPT_FALLBACK,
         commenterName,
       });
       try {
@@ -2416,7 +2419,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
               buttonTitle:
                 (secondRequest && automation.followPromptRetryButtonLabel) ||
                 automation.followPromptButtonLabel ||
-                "i'm following",
+                FOLLOW_BUTTON_FALLBACK,
               payload: secondRequest
                 ? `followcheck:${automation.id}:retry`
                 : `followcheck:${automation.id}`,

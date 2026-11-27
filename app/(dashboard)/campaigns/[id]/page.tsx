@@ -17,6 +17,10 @@ import {
   fetchOfferOptions,
   type OfferOption,
 } from "@/components/campaign-offers-section";
+import {
+  FOLLOW_BUTTON_FALLBACK,
+  FOLLOW_PROMPT_FALLBACK,
+} from "@/lib/campaigns/fallback-texts";
 import { cleanCustomOrder, previewOffer } from "@/lib/offers/editor";
 import {
   OFFER_LATE_START_HOURS,
@@ -187,11 +191,9 @@ export default function CampaignDetailPage() {
         : [];
   const hasLink = Boolean(campaign.trackedLinks?.[0]?.destinationUrl);
   const hasSecondLink = Boolean(campaign.trackedLinks?.[1]?.destinationUrl);
-  // Empty fields show what the worker sends in their place.
-  const followPrompt =
-    campaign.followPromptMessage ||
-    "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over";
-  const followButton = campaign.followPromptButtonLabel || "i'm following";
+  // Empty fields show what the worker sends in their place (B9).
+  const followPrompt = campaign.followPromptMessage || FOLLOW_PROMPT_FALLBACK;
+  const followButton = campaign.followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK;
   // The campaign's own offer order as it is used: offers deleted since drop
   // out, paused ones are skipped.
   const customOfferIds = campaign.offerIds ?? [];
@@ -512,7 +514,7 @@ export default function CampaignDetailPage() {
             requireFollow={campaign.requireFollow}
             followPromptMessage={campaign.followPromptMessage ?? ""}
             followPromptButtonLabel={
-              campaign.followPromptButtonLabel ?? "i'm following"
+              campaign.followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK
             }
             followPromptRetryMessage={campaign.followPromptRetryMessage ?? ""}
             followPromptRetryButtonLabel={

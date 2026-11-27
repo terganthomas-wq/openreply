@@ -49,6 +49,7 @@ import {
 } from "../lib/instagram/connection-check";
 import { resetConnectionAlertWarnings } from "../lib/ops/connection-alert";
 import { resetMailWarnings } from "../lib/ops/mail";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const NOW = new Date("2026-11-25T17:00:00.000Z").getTime();
 const MINUTE = 60_000;
@@ -260,7 +261,7 @@ describe("the two strikes", () => {
       ["admin@example.test"],
     ]);
     expect(resendCalls[0].body.subject).toBe(
-      "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs"
+      `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`
     );
   });
 
@@ -509,7 +510,7 @@ describe("the e-mail along the incident", () => {
     await check(NOW + INTERVAL + 24 * HOUR);
     expect(resendCalls).toHaveLength(4);
     expect(resendCalls[2].body.subject).toBe(
-      "Erinnerung: Instagram-Verbindung noch unterbrochen, OpenReply sendet weiter keine DMs"
+      `Erinnerung: Instagram-Verbindung noch unterbrochen, ${PRODUCT_NAME} sendet weiter keine DMs`
     );
     expect(state.db.account().connectionAlertCount).toBe(2);
 
@@ -535,7 +536,7 @@ describe("the e-mail along the incident", () => {
     expect(resendCalls).toHaveLength(4);
     // The new incident's first e-mail is its alert, not a reminder.
     expect(resendCalls[2].body.subject).toBe(
-      "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs"
+      `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`
     );
   });
 });

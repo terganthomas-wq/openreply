@@ -1,5 +1,6 @@
 "use client";
 
+import { PRODUCT_NAME } from "@/lib/brand";
 import type { I18n } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 import type { EventDetail } from "@/lib/ops/event-details";
@@ -325,7 +326,8 @@ export default function DiagnosticsPage() {
           </h2>
           <p className="mt-2 text-sm text-foreground">
             {t(
-              "OpenReply is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies."
+              "{product} is not sending DMs right now: no DMs for comments, no replies to button taps, no public replies.",
+              { product: PRODUCT_NAME }
             )}
           </p>
           <ul className="mt-3 space-y-3 text-sm text-foreground">
@@ -338,7 +340,7 @@ export default function DiagnosticsPage() {
                   })}
                 </p>
                 <p className="mt-0.5">
-                  {t(CONNECTION_LOST_REASON_TEXT[incident.reason])}
+                  {t(CONNECTION_LOST_REASON_TEXT[incident.reason], { product: PRODUCT_NAME })}
                   {incident.code ? (
                     <span className="text-muted"> ({incident.code})</span>
                   ) : null}
@@ -375,7 +377,9 @@ export default function DiagnosticsPage() {
           <h2 className="text-base font-semibold text-foreground">
             {t(MESSAGING_SILENCE_TEXT.title)}
           </h2>
-          <p className="mt-2 text-sm text-foreground">{t(MESSAGING_SILENCE_TEXT.what)}</p>
+          <p className="mt-2 text-sm text-foreground">
+            {t(MESSAGING_SILENCE_TEXT.what, { product: PRODUCT_NAME })}
+          </p>
           <ul className="mt-3 space-y-3 text-sm text-foreground">
             {data.messagingSilences.map((silence) => (
               <li key={silence.username} className="break-words">

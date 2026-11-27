@@ -45,6 +45,7 @@ import {
   RESEND_EMAILS_URL,
   resetMailWarnings,
 } from "../lib/ops/mail";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const NOW = new Date("2026-11-25T18:15:00.000Z").getTime();
 const LOST_AT = new Date("2026-11-25T16:45:00.000Z");
@@ -271,9 +272,9 @@ describe("the e-mail through Resend", () => {
       "User-Agent": "OpenReply-Worker",
     });
     expect(first.body).toEqual({
-      from: "OpenReply <alerts@example.test>",
+      from: `${PRODUCT_NAME} <alerts@example.test>`,
       to: ["owner@example.test"],
-      subject: "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs",
+      subject: `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`,
       text: expect.any(String),
       html: expect.any(String),
       headers: { "Auto-Submitted": "auto-generated" },
@@ -311,21 +312,21 @@ describe("the e-mail through Resend", () => {
     const { text, html, subject } = resendCalls[0].body as Record<string, string>;
 
     expect(text).toContain(
-      "seit dem 25.11.2026 um 17:45 Uhr erreicht OpenReply dein Instagram-Konto @thomas.tergan nicht mehr."
+      `seit dem 25.11.2026 um 17:45 Uhr erreicht ${PRODUCT_NAME} dein Instagram-Konto @thomas.tergan nicht mehr.`
     );
     for (const line of [
       "- Auf Kommentare mit deinen Keywords geht keine DM raus.",
       "- Tippt jemand in einer DM auf einen Button, passiert nichts.",
       "- Unter Kommentaren erscheinen keine öffentlichen Antworten.",
-      "Meta meldet: OpenReply hat keinen Zugriff mehr auf dein Instagram-Konto.",
+      `Meta meldet: ${PRODUCT_NAME} hat keinen Zugriff mehr auf dein Instagram-Konto.`,
       "- Instagram wurde mit Facebook verknüpft oder davon getrennt.",
       "- Im Unternehmensportfolio (Meta Business Suite) hat sich etwas geändert.",
       "- Die App wurde in Instagram unter „Apps und Websites“ entfernt.",
       "- Das Passwort oder die Sicherheitseinstellungen wurden geändert.",
-      "1. Öffne die Einstellungen von OpenReply: https://dm.example.test/settings",
+      `1. Öffne die Einstellungen von ${PRODUCT_NAME}: https://dm.example.test/settings`,
       "2. Tippe auf „Neu verbinden“ oder „Mit eigener Meta-App verbinden“ und melde dich bei Meta an.",
       "3. Wähle dein Instagram-Konto und, falls es mit einer Facebook-Seite verknüpft ist, auch diese Seite. Erlaube alle Berechtigungen.",
-      "Danach holt OpenReply die Kommentare aus der Zwischenzeit von selbst nach.",
+      `Danach holt ${PRODUCT_NAME} die Kommentare aus der Zwischenzeit von selbst nach.`,
     ]) {
       expect(text).toContain(line);
     }
@@ -359,12 +360,12 @@ describe("the e-mail through Resend", () => {
     vi.stubEnv("DEFAULT_LOCALE", "");
     await sendConnectionAlert(account());
     const english = resendCalls[0].body as Record<string, string>;
-    expect(english.subject).toBe("Instagram connection lost: OpenReply is not sending DMs right now");
+    expect(english.subject).toBe(`Instagram connection lost: ${PRODUCT_NAME} is not sending DMs right now`);
     expect(english.text).toContain(
-      "Since 25 November 2026, 16:45 UTC, OpenReply can no longer reach your Instagram account @thomas.tergan."
+      `Since 25 November 2026, 16:45 UTC, ${PRODUCT_NAME} can no longer reach your Instagram account @thomas.tergan.`
     );
-    expect(english.text).toContain("1. Open OpenReply's settings: https://dm.example.test/settings");
-    expect(english.text).toContain("Afterwards OpenReply catches up on the comments of the meantime by itself.");
+    expect(english.text).toContain(`1. Open ${PRODUCT_NAME}'s settings: https://dm.example.test/settings`);
+    expect(english.text).toContain(`Afterwards ${PRODUCT_NAME} catches up on the comments of the meantime by itself.`);
 
     const zh = buildConnectionAlertEmail({
       locale: "en",
@@ -374,7 +375,7 @@ describe("the e-mail through Resend", () => {
       reason: "permission",
       settingsUrl: null,
     });
-    expect(zh.subject).toBe("Reminder: Instagram connection still lost, OpenReply is still not sending DMs");
+    expect(zh.subject).toBe(`Reminder: Instagram connection still lost, ${PRODUCT_NAME} is still not sending DMs`);
   });
 
   it("writes the reminder as one, and leaves the link out without the app's address", () => {
@@ -387,10 +388,10 @@ describe("the e-mail through Resend", () => {
       settingsUrl: null,
     });
     expect(reminder.subject).toBe(
-      "Erinnerung: Instagram-Verbindung noch unterbrochen, OpenReply sendet weiter keine DMs"
+      `Erinnerung: Instagram-Verbindung noch unterbrochen, ${PRODUCT_NAME} sendet weiter keine DMs`
     );
     expect(reminder.text).toContain("Das ist die Erinnerung: Die Verbindung ist seit über 24 Stunden unterbrochen.");
-    expect(reminder.text).toContain("1. Öffne in OpenReply die Einstellungen.");
+    expect(reminder.text).toContain(`1. Öffne in ${PRODUCT_NAME} die Einstellungen.`);
     // No more reminders, but the all-clear still comes: the footer says so.
     expect(reminder.text).toContain(
       "Weitere Erinnerungen kommen nicht. Sobald die Verbindung wieder steht, bekommst du eine kurze Entwarnung"
@@ -408,9 +409,9 @@ describe("the e-mail through Resend", () => {
         .text.split("\n")
         .find((line) => line.startsWith("Meta meldet:"));
     expect(words("token")).toBe(
-      "Meta meldet: Der Zugang von OpenReply zu deinem Konto ist abgelaufen oder wurde widerrufen."
+      `Meta meldet: Der Zugang von ${PRODUCT_NAME} zu deinem Konto ist abgelaufen oder wurde widerrufen.`
     );
-    expect(words("permission")).toBe("Meta meldet: OpenReply fehlen Berechtigungen für dein Konto.");
+    expect(words("permission")).toBe(`Meta meldet: ${PRODUCT_NAME} fehlen Berechtigungen für dein Konto.`);
     expect(words("unknown")).toBe("Meta meldet: Meta lehnt den Zugriff auf dein Konto ab.");
   });
 });
@@ -501,7 +502,7 @@ describe("claiming the e-mail", () => {
       connectionAlertRearmedAt: new Date(NOW),
     });
     expect(resendCalls[0].body.subject).toBe(
-      "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs"
+      `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`
     );
 
     // Back, all-clear, lost again an hour later: nothing within 24 hours.
@@ -584,9 +585,9 @@ describe("the e-mail through SMTP", () => {
     expect(smtp.createTransport).toHaveBeenCalledWith(SERVER);
     expect(smtp.sendMail).toHaveBeenCalledTimes(2);
     expect(smtp.sendMail).toHaveBeenNthCalledWith(1, {
-      from: "OpenReply <alerts@example.test>",
+      from: `${PRODUCT_NAME} <alerts@example.test>`,
       to: "owner@example.test",
-      subject: "Instagram-Verbindung unterbrochen: OpenReply sendet gerade keine DMs",
+      subject: `Instagram-Verbindung unterbrochen: ${PRODUCT_NAME} sendet gerade keine DMs`,
       text: expect.stringContaining("Neu verbinden"),
       html: expect.stringContaining("Neu verbinden"),
       headers: { "Auto-Submitted": "auto-generated" },

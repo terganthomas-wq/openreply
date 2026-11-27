@@ -17,6 +17,7 @@
  * Client-safe: no database, queue or Meta import.
  */
 
+import { FOLLOW_BUTTON_FALLBACK } from "@/lib/campaigns/fallback-texts";
 import { CATCH_UP_SPACING_MS } from "@/lib/instagram/catch-up-state";
 
 const MINUTE = 60_000;
@@ -67,8 +68,8 @@ export const LOST_TAP_REPORT_MS = 7 * 24 * HOUR;
  */
 export const LOST_TAP_LOOKBACK_MS = 24 * HOUR;
 
-/** The follow prompt's button when the campaign names none (lib/queue/dm-worker.ts). */
-export const DEFAULT_FOLLOW_BUTTON = "i'm following";
+/** The follow prompt's button when the campaign names none, as the worker sends it. */
+export const DEFAULT_FOLLOW_BUTTON = FOLLOW_BUTTON_FALLBACK;
 
 /** What a campaign's buttons are, for telling a tap on them. */
 export interface TapCampaign {

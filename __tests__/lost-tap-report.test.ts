@@ -29,6 +29,7 @@ import {
 } from "../lib/instagram/messaging-silence-incident";
 import { eventDetail } from "../lib/ops/event-details";
 import { buildMessagingSilenceAllClearEmail } from "../lib/ops/messaging-silence-email";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const FORMAL = /\b(?:Sie|Ihnen|Ihr|Ihre[mnrs]?)\b/;
 const SINCE = "2026-11-25T13:15:16.000Z";
@@ -117,7 +118,7 @@ describe("Diagnostics after a silence", () => {
       createElement(MessagingSilenceReports, { reports: [report({ searching: true, taps: null })] })
     );
     expect(running).toContain(
-      "@thomas.tergan: OpenReply sucht gerade nach Button-Tipps, die in dieser Zeit verloren gegangen sind …"
+      "@thomas.tergan: Suche nach Button-Tipps, die in dieser Zeit verloren gegangen sind …"
     );
     expect(running).not.toContain("Verlorene Tipps");
   });
@@ -143,7 +144,7 @@ describe("Diagnostics after a silence", () => {
       })
     );
     expect(html).toContain(
-      "Nach dem Tipp kam von deinem Konto eine Nachricht, die nicht OpenReply geschickt hat. Damit nichts doppelt ankommt, macht OpenReply hier nicht weiter."
+      `Nach dem Tipp kam von deinem Konto eine Nachricht, die nicht ${PRODUCT_NAME} geschickt hat. Damit nichts doppelt ankommt, macht ${PRODUCT_NAME} hier nicht weiter.`
     );
     // One person: not "them".
     expect(html).toContain(
@@ -164,7 +165,7 @@ describe("Diagnostics after a silence", () => {
       })
     );
     expect(unclear).toContain(
-      "Mehrere deiner Kampagnen haben einen Button mit diesem Text. OpenReply kann nicht erkennen, ob der Tipp dieser Kampagne galt."
+      `Mehrere deiner Kampagnen haben einen Button mit diesem Text. ${PRODUCT_NAME} kann nicht erkennen, ob der Tipp dieser Kampagne galt.`
     );
   });
 
@@ -247,11 +248,11 @@ describe("the all-clear's part about the search", () => {
     const { text, html } = buildMessagingSilenceAllClearEmail({ ...input, locale: "de" });
     for (const line of [
       "Die Störung dauerte etwa 21 Stunden und 15 Minuten: vom 25.11.2026 um 14:15 Uhr bis zum 26.11.2026 um 11:30 Uhr.",
-      "Bei 2 Leuten, die in dieser Zeit getippt haben, konnte OpenReply nicht mehr weitermachen:",
+      `Bei 2 Leuten, die in dieser Zeit getippt haben, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`,
       "- @gerd, Kampagne „Guide Schimmel“, getippt am 25.11.2026 um 14:21 Uhr: Instagram erlaubt eine Antwort nur bis 24 Stunden nach dem Tipp.",
       "- (ohne Namen), Kampagne „Checkliste <Dach>“, getippt am 25.11.2026 um 15:00 Uhr: Die Kampagne ist pausiert.",
       "Schau dir die Unterhaltungen am besten selbst in Instagram an und schick den Leuten, worum sie gebeten haben, falls sie es noch nicht haben.",
-      "Bei 1 Person konnte OpenReply nicht nachsehen. Schau dort selbst in Instagram in die Unterhaltung.",
+      `Bei 1 Person konnte ${PRODUCT_NAME} nicht nachsehen. Schau dort selbst in Instagram in die Unterhaltung.`,
     ]) {
       expect(text).toContain(line);
     }
@@ -273,14 +274,14 @@ describe("the all-clear's part about the search", () => {
       taps: { ...TAPS, continued: 1, listed: many, notChecked: 0, gaveUp: true },
     });
     expect(text).toContain(
-      "1 person tapped the button in your first DM in that time, and the tap got lost. OpenReply found it in the conversation and continues with them now as if the tap had arrived."
+      `1 person tapped the button in your first DM in that time, and the tap got lost. ${PRODUCT_NAME} found it in the conversation and continues with them now as if the tap had arrived.`
     );
-    expect(text).toContain("53 people tapped the button in that time, but OpenReply could no longer continue with them:");
+    expect(text).toContain(`53 people tapped the button in that time, but ${PRODUCT_NAME} could no longer continue with them:`);
     expect(text).toContain("- @person_0, campaign “Guide”, tapped on 25 November 2026, 13:21 UTC: Instagram allows an answer only within 24 hours of the tap.");
     expect(text).toContain("- @person_49,");
     expect(text).not.toContain("@person_50,");
-    expect(text).toContain("… and 3 more, whom you find in OpenReply's Diagnostics.");
-    expect(text).toContain("The search took too long: OpenReply ended it after 24 hours.");
+    expect(text).toContain(`… and 3 more, whom you find in ${PRODUCT_NAME}'s Diagnostics.`);
+    expect(text).toContain(`The search took too long: ${PRODUCT_NAME} ended it after 24 hours.`);
   });
 
   // No tap was continued (all of them too late, say): the list follows the
@@ -302,7 +303,7 @@ describe("the all-clear's part about the search", () => {
     const lines = text.split("\n").filter(Boolean);
     const lasted = lines.findIndex((line) => line.startsWith("Die Störung dauerte"));
     expect(lines.slice(lasted + 1, lasted + 4)).toEqual([
-      "Bei 1 Person, die in dieser Zeit getippt hat, konnte OpenReply nicht mehr weitermachen:",
+      `Bei 1 Person, die in dieser Zeit getippt hat, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`,
       "- @anna, Kampagne „Schimmel-Guide“, getippt am 25.11.2026 um 09:00 Uhr: Instagram erlaubt eine Antwort nur bis 24 Stunden nach dem Tipp.",
       "Schau dir die Unterhaltung am besten selbst in Instagram an und schick der Person, worum sie gebeten hat, falls sie es noch nicht hat.",
     ]);
@@ -312,7 +313,7 @@ describe("the all-clear's part about the search", () => {
 
   it("and in English", () => {
     const { text } = buildMessagingSilenceAllClearEmail({ ...input, locale: "en", taps: alone });
-    expect(text).toContain("1 person tapped the button in that time, but OpenReply could no longer continue with them:");
+    expect(text).toContain(`1 person tapped the button in that time, but ${PRODUCT_NAME} could no longer continue with them:`);
     expect(text).toContain(
       "Best look at the conversation yourself in Instagram and send the person what they asked for, if they do not have it yet."
     );
@@ -332,10 +333,10 @@ describe("the all-clear's part about the search", () => {
       },
     });
     expect(text).toContain(
-      "- @anna, Kampagne „Guide Schimmel“, getippt am 25.11.2026 um 21:51 Uhr: Danach kam von deinem Konto eine Nachricht, die nicht OpenReply geschickt hat. Damit nichts doppelt ankommt, macht OpenReply hier nicht weiter."
+      `- @anna, Kampagne „Guide Schimmel“, getippt am 25.11.2026 um 21:51 Uhr: Danach kam von deinem Konto eine Nachricht, die nicht ${PRODUCT_NAME} geschickt hat. Damit nichts doppelt ankommt, macht ${PRODUCT_NAME} hier nicht weiter.`
     );
     expect(text).toContain(
-      "- @ben, Kampagne „Guide Dach“, getippt am 26.11.2026 um 08:31 Uhr: Mehrere deiner Kampagnen haben einen Button mit diesem Text, und OpenReply kann nicht erkennen, ob der Tipp dieser Kampagne galt."
+      `- @ben, Kampagne „Guide Dach“, getippt am 26.11.2026 um 08:31 Uhr: Mehrere deiner Kampagnen haben einen Button mit diesem Text, und ${PRODUCT_NAME} kann nicht erkennen, ob der Tipp dieser Kampagne galt.`
     );
     expect(text).not.toMatch(FORMAL);
   });
@@ -352,7 +353,7 @@ describe("the all-clear's part about the search", () => {
       "Die Störung dauerte etwa 13 Stunden: vom 26.11.2026 um 21:00 Uhr bis zum 27.11.2026 um 10:00 Uhr.",
       "Schon davor kam einmal nichts an: vom 25.11.2026 um 14:15 Uhr bis zum 26.11.2026 um 11:30 Uhr, etwa 21 Stunden und 15 Minuten.",
       "2 Leute haben in diesen Zeiten auf den Button in deiner ersten DM getippt",
-      "Bei 2 Leuten, die in diesen Zeiten getippt haben, konnte OpenReply nicht mehr weitermachen:",
+      `Bei 2 Leuten, die in diesen Zeiten getippt haben, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`,
       "2 Leute haben in diesen Zeiten deine erste DM bekommen, aber nicht auf den Button getippt.",
     ]) {
       expect(text).toContain(line);

@@ -222,6 +222,10 @@ import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
 import { FakeRedis } from "./helpers/fake-redis";
+import {
+  FOLLOW_BUTTON_FALLBACK,
+  FOLLOW_PROMPT_FALLBACK,
+} from "../lib/campaigns/fallback-texts";
 
 const usagePeriodStart = new Date("2026-05-01T00:00:00.000Z");
 
@@ -3807,6 +3811,72 @@ describe("DM Worker — second follow request", () => {
 
     expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
     expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+// B9: a follow-gated campaign stored without its follow request gets the
+// neutral built-in one, never the upstream project's request for a star.
+describe("DM Worker — built-in follow request", () => {
+  const withoutTexts = {
+    ...mockAutomation,
+    requireFollow: true,
+    followPromptMessage: null,
+    followPromptButtonLabel: null,
+    followPromptRetryMessage: null,
+    followPromptRetryButtonLabel: null,
+    trackedLinks: [
+      {
+        slug: "abc123",
+        label: "Primary campaign link",
+        destinationUrl: "https://example.com",
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    mockGetUserFollowStatus.mockResolvedValue(false);
+  });
+
+  it("asks a commenter who does not follow with the neutral text and button", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([withoutTexts]);
+
+    await getProcessor()(createMockJob());
+
+    expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
+      META_AUTH,
+      "ig_456",
+      "comment_555",
+      FOLLOW_PROMPT_FALLBACK,
+      FOLLOW_BUTTON_FALLBACK,
+      "followcheck:auto_789"
+    );
+    const [, , , text, label] = mockSendPrivateReplyWithButton.mock.calls[0];
+    expect(`${text} ${label}`).not.toMatch(/github|star/i);
+  });
+
+  it("asks again with it after the last re-check", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(withoutTexts);
+
+    await getProcessor()(
+      createMockPostbackJob({
+        instagramAccountId: "ig_456",
+        userId: "commenter_999",
+        payload: "followcheck:auto_789",
+        followRecheck: true,
+        followRecheckAttempt: 2,
+      })
+    );
+
+    expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
+      META_AUTH,
+      "ig_456",
+      "commenter_999",
+      FOLLOW_PROMPT_FALLBACK,
+      FOLLOW_BUTTON_FALLBACK,
+      "followcheck:auto_789:retry"
+    );
+    const [, , , text, label] = mockSendDirectMessageWithButton.mock.calls[0];
+    expect(`${text} ${label}`).not.toMatch(/github|star/i);
   });
 });
 

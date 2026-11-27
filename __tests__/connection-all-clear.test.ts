@@ -37,6 +37,7 @@ import {
   type AllClearEmailInput,
 } from "../lib/ops/connection-all-clear-email";
 import { RESEND_EMAILS_URL, resetMailWarnings } from "../lib/ops/mail";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -159,7 +160,7 @@ describe("who gets it", () => {
         Authorization: "Bearer re_test_only",
         "Idempotency-Key": allClearIdempotencyKey({ accountId: "account_1", finishedAt: FINISHED, to }),
       });
-      expect(call.body.from).toBe("OpenReply <alerts@example.test>");
+      expect(call.body.from).toBe(`${PRODUCT_NAME} <alerts@example.test>`);
       // The key only in the header, no address in the key.
       expect(JSON.stringify(call.body)).not.toContain("re_test_only");
       expect(String((call.init.headers as Record<string, string>)["Idempotency-Key"])).not.toContain("@");
@@ -185,7 +186,7 @@ describe("who gets it", () => {
 describe("what it says", () => {
   it("in German with du: back, how long in Berlin time, how many, the answered comments and the way to send them", () => {
     const email = buildAllClearEmail(input());
-    expect(email.subject).toBe("Instagram-Verbindung wieder da: OpenReply sendet wieder DMs");
+    expect(email.subject).toBe(`Instagram-Verbindung wieder da: ${PRODUCT_NAME} sendet wieder DMs`);
     expect(email.text).toContain("die Verbindung zu deinem Instagram-Konto @thomas.tergan ist wieder da.");
     expect(email.text).toContain(
       "Die Unterbrechung dauerte etwa 4 Stunden und 5 Minuten: am 25.11.2026 von 17:45 bis 21:50 Uhr."
@@ -194,7 +195,7 @@ describe("what it says", () => {
       "3 Kommentare mit deinen Keywords bekommen ihre DM jetzt nach und nach, etwa eine alle 2,5 Minuten."
     );
     expect(email.text).toContain(
-      "Auf einen Kommentar hast du in der Zwischenzeit selbst geantwortet. OpenReply schickt ihm keine automatische DM, falls du den Guide schon von Hand geschickt hast:"
+      `Auf einen Kommentar hast du in der Zwischenzeit selbst geantwortet. ${PRODUCT_NAME} schickt ihm keine automatische DM, falls du den Guide schon von Hand geschickt hast:`
     );
     expect(email.text).toContain(
       "- @anna am 25.11.2026 um 18:02 Uhr: „Guide bitte“ (Beitrag ansehen: https://www.instagram.com/p/p1/)"
@@ -220,7 +221,7 @@ describe("what it says", () => {
       "3 comments with your keywords get their DM now, one after the other, about one every 2.5 minutes."
     );
     const email = buildAllClearEmail(input({ locale: "en", queued: 1 }));
-    expect(email.subject).toBe("Instagram connection is back: OpenReply is sending DMs again");
+    expect(email.subject).toBe(`Instagram connection is back: ${PRODUCT_NAME} is sending DMs again`);
     expect(email.text).toContain("The connection to your Instagram account @thomas.tergan is back.");
     expect(email.text).toContain(
       "It was lost for about 4 hours and 5 minutes: on 25 November 2026 from 16:45 to 20:50 UTC."
@@ -233,7 +234,7 @@ describe("what it says", () => {
   it("says when nothing needed a DM, and lists no one when the owner answered none", () => {
     const email = buildAllClearEmail(input({ queued: 0, ownerAnswered: [], ownerAnsweredTotal: 0 }));
     expect(email.text).toContain(
-      "OpenReply hat die Kommentare aus dieser Zeit durchgesehen: Für keinen davon musste eine DM nachgeholt werden."
+      `${PRODUCT_NAME} hat die Kommentare aus dieser Zeit durchgesehen: Für keinen davon musste eine DM nachgeholt werden.`
     );
     expect(email.text).not.toContain("selbst geantwortet");
     expect(email.text).not.toContain("/comments");
@@ -245,15 +246,15 @@ describe("what it says", () => {
         skipped: { ...EMPTY_SKIPPED, olderPosts: true, postsNotRead: 2, postsFailed: 1, tooOld: 4, notQueued: 5 },
       })
     );
-    expect(email.text).toContain("Beiträge, die älter sind als deine neuesten 300, hat OpenReply nicht durchgesehen.");
-    expect(email.text).toContain("Bei 3 Beiträgen konnte OpenReply die Kommentare nicht vollständig lesen.");
+    expect(email.text).toContain(`Beiträge, die älter sind als deine neuesten 300, hat ${PRODUCT_NAME} nicht durchgesehen.`);
+    expect(email.text).toContain(`Bei 3 Beiträgen konnte ${PRODUCT_NAME} die Kommentare nicht vollständig lesen.`);
     expect(email.text).toContain("4 Kommentare waren älter als 7 Tage. Darauf erlaubt Instagram keine DM mehr.");
-    expect(email.text).toContain("5 weitere Kommentare hat OpenReply nicht mehr eingeplant, weil es schon zu viele waren.");
+    expect(email.text).toContain(`5 weitere Kommentare hat ${PRODUCT_NAME} nicht mehr eingeplant, weil es schon zu viele waren.`);
     expect(email.text).toContain(
       "Schau auf der Seite „Kommentare“ nach, ob noch jemand auf eine DM wartet: https://dm.example.test/comments"
     );
     expect(buildAllClearEmail(input({ skipped: { ...EMPTY_SKIPPED, gaveUp: true } })).text).toContain(
-      "OpenReply hat es nach 24 Stunden beendet"
+      `${PRODUCT_NAME} hat es nach 24 Stunden beendet`
     );
   });
 
@@ -265,7 +266,7 @@ describe("what it says", () => {
     }));
     const email = buildAllClearEmail(input({ ownerAnswered: many, ownerAnsweredTotal: 60 }));
     expect(email.text.match(/^- @anna/gm)).toHaveLength(50);
-    expect(email.text).toContain("… und 10 weitere, die du in der Diagnose von OpenReply findest.");
+    expect(email.text).toContain(`… und 10 weitere, die du in der Diagnose von ${PRODUCT_NAME} findest.`);
     expect(email.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; mehr");
     expect(email.html).not.toContain("<script>");
   });

@@ -1,7 +1,7 @@
 # Connection alert
 
 Meta can drop an app's access to an Instagram account without any error on
-OpenReply's side: after Instagram was linked to or unlinked from Facebook, a
+the app's side: after Instagram was linked to or unlinked from Facebook, a
 change in the business portfolio, the app removed under "Apps and websites",
 or a password or security change. Webhooks then stop, every read of the
 account fails, and nothing goes out. On 2026-11-25 that went unnoticed for
@@ -79,7 +79,8 @@ UTC). Plain text and simple HTML, no tracking, no secrets.
 
 The worker sends it through Resend's HTTP API (`RESEND_API_KEY`,
 `EMAIL_FROM`), or through SMTP when `EMAIL_SERVER` is set, as the sign-in
-e-mails do. Without those settings it records one WARNING per start in
+e-mails do. Every e-mail names the product, `PRODUCT_NAME` in `lib/brand.ts`,
+in its texts and as the sender's name; `EMAIL_FROM` gives only the address. Without those settings it records one WARNING per start in
 Diagnostics ("Warning e-mails about Instagram problems cannot go out", for
 whichever e-mail about Instagram meets it first: this one or one about
 missing button taps, below) and sends nothing; the alert then goes out with
@@ -435,9 +436,9 @@ Two silences close together are reported together, each with its own time
   have been for but that got none is listed as unclear, never continued.
 - A tap after which someone else wrote to the person is listed, never
   continued: the owner may have answered by hand, in Instagram or in
-  OpenReply's inbox, maybe with the link (the alert invites that). Someone
+  the app's Inbox, maybe with the link (the alert invites that). Someone
   else is any message not from the person, newer than the tap, that none of
-  OpenReply's own DMs to them explains, as the database records them
+  the app's own DMs to them explains, as the database records them
   (`ownSendsTo`): every DmLog row of the person (another campaign's opening
   DM, say) and their offers (the offer messages, the confirmations and the
   card, the reminder, the message after a sign-up), each message within two
@@ -520,7 +521,7 @@ unlinked from a Facebook Page, then select that Page when reconnecting;
 default for Instagram under "Conversation routing" in the Business Suite) and
 the fix with the link to `{NEXTAUTH_URL}/settings`.
 
-The all-clear ("Instagram passes button taps on to OpenReply again") goes
+The all-clear ("Instagram passes button taps on to sustainabim DM again") goes
 out when the search for lost taps has finished: how long the silence lasted
 (and an earlier one reported with it, by its own time), how many lost taps
 go on now, the people it could not continue for (name, campaign and time of

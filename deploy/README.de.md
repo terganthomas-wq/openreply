@@ -1,8 +1,24 @@
 # Betrieb dieser Installation
 
-Diese Kopie von OpenReply läuft für **ein** Instagram-Konto mit eigener Meta-App
-(Unified Login, siehe `docs/setup.md`) auf kostenlosen Diensten. Alle Teile
-stehen in Frankfurt, soweit der Dienst das anbietet.
+sustainabim DM (eine Kopie von OpenReply) läuft für **ein** Instagram-Konto mit
+eigener Meta-App (Unified Login, siehe `docs/setup.md`) auf kostenlosen
+Diensten. Alle Teile stehen in Frankfurt, soweit der Dienst das anbietet.
+
+**Der Name.** Wie das Tool heißt, steht an genau einer Stelle:
+`PRODUCT_NAME` in `lib/brand.ts` (vorläufig „sustainabim DM“). Daraus nehmen
+die Oberfläche, die Seitentitel, der Name auf dem Home-Bildschirm, der
+Absendername aller E-Mails und die Texte der Warn-E-Mails ihren Namen. Eine
+Änderung ist diese eine Zeile, dann ausrollen wie jede andere (Vercel und
+`update-worker.sh`, siehe *Updates*): Bis der Worker neu ist, schicken seine
+E-Mails noch den alten Namen. Der Anzeigename der Meta-App muss gleich
+lauten; ihn nach der App-Prüfung zu ändern, kann eine neue Prüfung auslösen.
+`EMAIL_FROM` gibt nur noch die Absenderadresse vor, ein Name darin zählt
+nicht. Den Hinweis „Basiert auf OpenReply (MIT-Lizenz)“ in der Seitenleiste
+und auf der Anmeldeseite verlangt die MIT-Lizenz; er führt zu `/licenses` mit
+dem ganzen Lizenztext. Interne Namen bleiben, wie sie sind, weil laufende
+Daten an ihnen hängen: das Cookie `openreply-locale`, die Redis-Schlüssel
+`openreply:*`, die Idempotency-Keys der E-Mails, der pm2-Name, das
+Repository und der Ordner.
 
 | Teil | Dienst | Hinweise |
 | --- | --- | --- |
@@ -410,7 +426,7 @@ Was dann passiert:
 
 - Alle Inhaber und Admins des Workspaces bekommen eine E-Mail an die
   Adresse, mit der sie sich anmelden: „Instagram-Verbindung unterbrochen:
-  OpenReply sendet gerade keine DMs“, mit der Uhrzeit (deutsche Zeit), was
+  sustainabim DM sendet gerade keine DMs“, mit der Uhrzeit (deutsche Zeit), was
   das bedeutet, den üblichen Ursachen und den drei Schritten zum
   Neu-Verbinden mit einem Link auf die Einstellungen. Mitglieder bekommen
   sie nicht. Ist die Verbindung 24 Stunden später noch weg, kommt genau eine
@@ -490,7 +506,7 @@ Kommentare aus der Zwischenzeit nach, genau einmal pro Unterbrechung:
   damit nichts doppelt angestoßen wird.
 
 Ist alles nachgeholt, bekommen alle Inhaber und Admins die E-Mail
-„Instagram-Verbindung wieder da: OpenReply sendet wieder DMs“: wie lange die
+„Instagram-Verbindung wieder da: sustainabim DM sendet wieder DMs“: wie lange die
 Verbindung weg war, wie viele Kommentare ihre DM jetzt bekommen, die Liste
 der Kommentare, auf die du selbst geantwortet hast, und der Link zur Seite
 *Kommentare*. Auch die *Diagnose* zeigt das sieben Tage lang. Die E-Mail
@@ -651,43 +667,43 @@ gegangen sind, genau einmal pro Störung:
 - Viele Kampagnen haben denselben Button-Text („Ja, schick ihn mir“). Hat
   jemand die erste DM von zwei solchen Kampagnen bekommen, gehört jeder Tipp
   zu einer davon, der neueste zur zuletzt geschickten DM. Gibt es weniger
-  Tipps als solche Kampagnen, macht OpenReply bei der anderen nicht weiter,
+  Tipps als solche Kampagnen, macht das Tool bei der anderen nicht weiter,
   sondern nennt sie dir: Ob der Tipp ihr galt, lässt sich nicht erkennen.
 - Hat nach dem Tipp jemand von deinem Konto in die Unterhaltung geschrieben,
-  zum Beispiel du von Hand mit dem Link, macht OpenReply nicht weiter,
-  sondern nennt dir die Person. Was OpenReply selbst geschickt hat, zählt
+  zum Beispiel du von Hand mit dem Link, macht das Tool nicht weiter,
+  sondern nennt dir die Person. Was das Tool selbst geschickt hat, zählt
   nicht als so eine Nachricht, soweit es das in der Datenbank festhält: erste
   DMs anderer Kampagnen, Links, Antworten auf DM-Keywords und die Nachrichten
   eines Angebots. Eine Bitte, dir zu folgen, oder ein Dankeschön nach dem
   Link hält es nicht fest; die zählen deshalb wie eine Nachricht von dir.
-- Für jeden anderen Tipp macht OpenReply weiter, als wäre er gleich
+- Für jeden anderen Tipp macht das Tool weiter, als wäre er gleich
   angekommen: Folge-Check, Link und was danach kommt wie gewohnt, mit dem
   Tipp als Beginn von Instagrams 24 Stunden. Die ältesten Tipps zuerst, dann
   etwa einer alle 2,5 Minuten, auch wenn zwischendurch eine Meta-Pause
   kommt. Den Link bekommt dabei niemand doppelt: Hat die Person inzwischen
   noch einmal getippt, eine Antwort auf ein DM-Keyword oder den Link schon
-  bekommen, schickt OpenReply nichts.
+  bekommen, schickt das Tool nichts.
 - Instagram erlaubt eine Antwort nur bis 24 Stunden nach dem Tipp. Bleibt
-  davon keine Stunde mehr, schickt OpenReply nichts, sondern nennt dir die
+  davon keine Stunde mehr, schickt das Tool nichts, sondern nennt dir die
   Person. Ebenso, wenn du die Kampagne inzwischen pausiert hast.
 - Während einer Meta-Pause liest der Worker nichts. Meldet Meta schon 60 %
   eines Limits, wartet er 15 Minuten. Nach einem Neustart macht er dort
   weiter, wo er war. Nach 24 Stunden hört er mit dem auf, was er hat.
 
 Ist die Suche fertig, bekommen alle Inhaber und Admins die Entwarnung
-„Instagram gibt wieder Button-Tipps an OpenReply weiter“: wie lange die
+„Instagram gibt wieder Button-Tipps an sustainabim DM weiter“: wie lange die
 Störung dauerte, bei wie vielen verlorenen Tipps es jetzt weitergeht, bei
-wem OpenReply nicht mehr weitermachen konnte (Name, Kampagne, Uhrzeit des
+wem das Tool nicht mehr weitermachen konnte (Name, Kampagne, Uhrzeit des
 Tipps und warum; schau dir diese Unterhaltungen am besten selbst an und
 schick den Leuten, worum sie gebeten haben, falls sie es noch nicht haben),
 wie viele die erste DM bekommen, aber nicht getippt haben, und bei wem
-OpenReply nicht nachsehen konnte. Die *Diagnose* zeigt dasselbe sieben Tage
-lang; solange die Suche läuft, steht dort „OpenReply sucht gerade nach
-Button-Tipps, die in dieser Zeit verloren gegangen sind …“.
+das Tool nicht nachsehen konnte. Die *Diagnose* zeigt dasselbe sieben Tage
+lang; solange die Suche läuft, steht dort „Suche nach Button-Tipps, die in
+dieser Zeit verloren gegangen sind …“.
 
 Folgen zwei Störungen kurz aufeinander, nennt die Entwarnung beide mit
 ihren eigenen Zeiten („Schon davor kam einmal nichts an: …“). Endet die
-zweite, bevor die Suche nach der ersten lief, sucht OpenReply für beide auf
+zweite, bevor die Suche nach der ersten lief, sucht das Tool für beide auf
 einmal. War die Suche nach der ersten fertig, als die zweite schon lief,
 kommt ihre Entwarnung nicht (sie würde sagen, dass wieder alles ankommt):
 Was sie gefunden hat, vor allem die Leute, denen du selbst schreiben

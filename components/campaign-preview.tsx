@@ -2,6 +2,10 @@
 
 import { useI18n } from "@/lib/i18n/provider";
 import {
+  FOLLOW_BUTTON_FALLBACK,
+  FOLLOW_PROMPT_FALLBACK,
+} from "@/lib/campaigns/fallback-texts";
+import {
   OFFER_LATE_START_HOURS,
   offerStartsLate,
 } from "@/lib/offers/schedule";
@@ -72,11 +76,6 @@ export const SAMPLE_USER = "username";
 /** A thin, dark scrollbar for a DM thread that scrolls inside the phone. */
 export const THREAD_SCROLLBAR =
   "[scrollbar-width:thin] [scrollbar-color:#3f3f46_transparent]";
-
-// What the worker sends when the follow request is left empty.
-const DEFAULT_FOLLOW_PROMPT =
-  "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over";
-const DEFAULT_FOLLOW_BUTTON = "i'm following";
 
 /* ----------------------------- icons ----------------------------- */
 
@@ -423,8 +422,9 @@ function DmScreen({
   inboundMessage?: string;
 }) {
   const { t } = useI18n();
-  const followPrompt = followPromptMessage || DEFAULT_FOLLOW_PROMPT;
-  const followButton = followPromptButtonLabel || DEFAULT_FOLLOW_BUTTON;
+  // What the worker sends when the follow request is left empty (B9).
+  const followPrompt = followPromptMessage || FOLLOW_PROMPT_FALLBACK;
+  const followButton = followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK;
 
   // The offer goes out right after the link, or 22 hours later under a
   // marker. A follow-up that waits longer than that comes after it.

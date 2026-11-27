@@ -5,10 +5,14 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser, getPrimaryWorkspace } from "@/lib/workspace";
 import { isEmailAllowedToSignIn } from "@/lib/env";
+import { PRODUCT_NAME, productSender } from "@/lib/brand";
 
 type AdapterPrismaClient = Parameters<typeof PrismaAdapter>[0];
 
-const emailFrom = process.env.EMAIL_FROM ?? "OpenReply <login@example.com>";
+// B9: the sign-in e-mails come from the product's own name (lib/brand.ts);
+// EMAIL_FROM gives only the address, with or without a name of its own.
+const emailFrom =
+  productSender(process.env.EMAIL_FROM) ?? `${PRODUCT_NAME} <login@example.com>`;
 // Setting EMAIL_SERVER switches magic links to your own SMTP server, for
 // self-hosters who do not want a third-party mail service. Resend stays the
 // default, so an existing deployment is unaffected.

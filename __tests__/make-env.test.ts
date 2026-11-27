@@ -2,7 +2,9 @@
  * deploy/make-env.mjs (A1): worker.env carries what the worker needs to
  * e-mail the owners about a lost Instagram connection — RESEND_API_KEY,
  * EMAIL_FROM, the app's address for the link (NEXTAUTH_URL) and German
- * (DEFAULT_LOCALE) — next to everything it had before.
+ * (DEFAULT_LOCALE) — next to everything it had before. EMAIL_FROM is the
+ * bare address in both files (B9): the sender name is the product's own,
+ * from lib/brand.ts.
  *
  * Runs the script on a throwaway folder in the OS temp directory with
  * made-up values; nothing is sent anywhere.
@@ -53,7 +55,7 @@ describe("worker.env", () => {
     expect(worker).toMatchObject({
       NEXTAUTH_URL: "https://dm.example.test",
       RESEND_API_KEY: KEY,
-      EMAIL_FROM: "OpenReply <onboarding@resend.dev>",
+      EMAIL_FROM: "onboarding@resend.dev",
       DEFAULT_LOCALE: "de",
     });
   });
@@ -73,9 +75,9 @@ describe("worker.env", () => {
     expect(worker).not.toHaveProperty("CRON_SECRET");
   });
 
-  it("leaves the web app's sender as it was, and prints no secret", () => {
+  it("gives the web app the bare sender address too, and prints no secret", () => {
     const vercel = readEnv("vercel.env");
-    expect(vercel.EMAIL_FROM).toBe("OpenReply Login <onboarding@resend.dev>");
+    expect(vercel.EMAIL_FROM).toBe("onboarding@resend.dev");
     expect(vercel.RESEND_API_KEY).toBe(KEY);
     expect(output).not.toContain(KEY);
     expect(output).not.toContain("made-up");

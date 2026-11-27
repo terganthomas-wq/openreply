@@ -11,7 +11,7 @@
  * Client-safe: no database, queue or Meta import.
  */
 
-import type { StaticMessageKey } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n";
 
 /**
  * Why a connection counts as lost:
@@ -52,16 +52,19 @@ export function connectionLostCode(
   return /\((Meta [0-9]+(?:\/[0-9]+)?)\)/.exec(reason ?? "")?.[1] ?? null;
 }
 
-/** The reason in the reader's words (the settings page and the banner). */
+/**
+ * The reason in the reader's words (the settings page and the banner). Each
+ * names the product: callers pass `{ product: PRODUCT_NAME }` (lib/brand.ts).
+ */
 export const CONNECTION_LOST_REASON_TEXT = {
   token:
-    "Meta no longer accepts OpenReply's access to this account, for example after a password or security change.",
+    "Meta no longer accepts {product}'s access to this account, for example after a password or security change.",
   permission:
-    "OpenReply is missing permissions for this account, for example because the app was removed under “Apps and websites”.",
+    "{product} is missing permissions for this account, for example because the app was removed under “Apps and websites”.",
   missing:
-    "Meta no longer gives OpenReply access to this account, for example after Instagram was linked to or unlinked from Facebook, or after a change in your business portfolio.",
-  unknown: "Meta refuses OpenReply's access to this account.",
-} as const satisfies Record<ConnectionLostKind, StaticMessageKey>;
+    "Meta no longer gives {product} access to this account, for example after Instagram was linked to or unlinked from Facebook, or after a change in your business portfolio.",
+  unknown: "Meta refuses {product}'s access to this account.",
+} as const satisfies Record<ConnectionLostKind, MessageKey>;
 
 /** An open incident of one account, as the pages get it. */
 export interface ConnectionIncident {

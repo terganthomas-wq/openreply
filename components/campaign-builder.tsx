@@ -45,6 +45,10 @@ import {
   withImportRow,
   type CampaignDefaults,
 } from "@/lib/campaigns/message-defaults";
+import {
+  FOLLOW_BUTTON_FALLBACK,
+  FOLLOW_PROMPT_FALLBACK,
+} from "@/lib/campaigns/fallback-texts";
 import { isWebLink, offerRuleViolated } from "@/lib/campaigns/schema";
 import { cleanCustomOrder, previewOffer } from "@/lib/offers/editor";
 import {
@@ -74,7 +78,7 @@ const FOLLOW_UP_WINDOW_WARNING_MINUTES = 23 * 60;
 // labels the senders fall back to.
 const BLANK_CAMPAIGN_TEXTS: CampaignDefaults = {
   ...EMPTY_MESSAGE_DEFAULTS.campaign,
-  followPromptButtonLabel: "i'm following",
+  followPromptButtonLabel: FOLLOW_BUTTON_FALLBACK,
   linkButtonLabel: "Open link",
 };
 
@@ -372,7 +376,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         setRequireFollow(c.requireFollow ?? false);
         setFollowPromptMessage(c.followPromptMessage ?? "");
         setFollowPromptButtonLabel(
-          c.followPromptButtonLabel ?? "i'm following"
+          c.followPromptButtonLabel ?? FOLLOW_BUTTON_FALLBACK
         );
         setFollowPromptRetryMessage(c.followPromptRetryMessage ?? "");
         setFollowPromptRetryButtonLabel(c.followPromptRetryButtonLabel ?? "");
@@ -1378,10 +1382,12 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
             </div>
             {requireFollow && (
               <div className="mt-3 space-y-2">
+                {/* The placeholders show what the worker sends for an
+                    empty field, in English as it sends them (B9). */}
                 <textarea
                   value={followPromptMessage}
                   onChange={(e) => setFollowPromptMessage(e.target.value)}
-                  placeholder={t("quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over")}
+                  placeholder={FOLLOW_PROMPT_FALLBACK}
                   rows={3}
                   className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none resize-none"
                   maxLength={BUTTON_TEXT_MAX}
@@ -1390,7 +1396,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                 <CountedInput
                   value={followPromptButtonLabel}
                   onChange={setFollowPromptButtonLabel}
-                  placeholder={t("i'm following")}
+                  placeholder={FOLLOW_BUTTON_FALLBACK}
                 />
                 <p className="text-xs text-muted">
                   {t("We send the link only after they tap the button and Instagram confirms the follow. If it can't be verified, we send it anyway.")}
@@ -1408,8 +1414,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                     value={followPromptRetryMessage}
                     onChange={(e) => setFollowPromptRetryMessage(e.target.value)}
                     placeholder={
-                      followPromptMessage.trim() ||
-                      t("quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over")
+                      followPromptMessage.trim() || FOLLOW_PROMPT_FALLBACK
                     }
                     rows={3}
                     className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none resize-none"
@@ -1422,7 +1427,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                   <CountedInput
                     value={followPromptRetryButtonLabel}
                     onChange={setFollowPromptRetryButtonLabel}
-                    placeholder={followPromptButtonLabel.trim() || t("i'm following")}
+                    placeholder={followPromptButtonLabel.trim() || FOLLOW_BUTTON_FALLBACK}
                   />
                   <p className="text-xs text-muted">
                     {t("Their next tap gets the link without another check, so nobody gets stuck.")}
@@ -1669,7 +1674,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
             secondLinkButtonLabel={secondaryButtonLabel || "Open link"}
             requireFollow={requireFollow}
             followPromptMessage={followPromptMessage}
-            followPromptButtonLabel={followPromptButtonLabel || "i'm following"}
+            followPromptButtonLabel={followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK}
             followPromptRetryMessage={followPromptRetryMessage}
             followPromptRetryButtonLabel={followPromptRetryButtonLabel}
             followUpEnabled={followUpEnabled}

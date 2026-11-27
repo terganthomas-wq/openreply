@@ -5,8 +5,10 @@
  * The same transport as the sign-in e-mails (lib/auth.ts): SMTP when
  * EMAIL_SERVER is set (that is what such a deployment signs in with),
  * otherwise Resend's HTTP API with RESEND_API_KEY. Both need EMAIL_FROM,
- * which the web app already uses. Without them nothing is sent, and the
- * worker records one WARNING per process start (warnMailNotConfigured).
+ * which the web app already uses; only its address is used, and the sender
+ * name is the product's (productSender, lib/brand.ts). Without them nothing
+ * is sent, and the worker records one WARNING per process start
+ * (warnMailNotConfigured).
  *
  * Nothing secret leaves here: the key goes only into Resend's Authorization
  * header, and error texts drop e-mail addresses and the SMTP URL before they
@@ -14,13 +16,15 @@
  */
 
 import type { SendMailOptions } from "nodemailer";
+import { productSender } from "@/lib/brand";
 import { formatError, logWorkerEvent } from "@/lib/queue/send-helpers";
 import { MAIL_UNCONFIGURED_EVENT } from "@/lib/ops/event-details";
 
 export const RESEND_EMAILS_URL = "https://api.resend.com/emails";
 // How long a send may take before it counts as no answer.
 const SEND_TIMEOUT_MS = 15_000;
-// A generic client name: no person or installation in it.
+// A generic client name: no person or installation in it. It stays as it is
+// when the product's name changes (B9).
 const USER_AGENT = "OpenReply-Worker";
 
 export interface MailMessage {
@@ -156,12 +160,13 @@ function smtpTransport(server: string, from: string): MailTransport {
 
 /**
  * The worker's mail transport, or null when it has none: SMTP with
- * EMAIL_SERVER, else Resend with RESEND_API_KEY, each with EMAIL_FROM.
+ * EMAIL_SERVER, else Resend with RESEND_API_KEY, each with EMAIL_FROM. The
+ * sender is the product's name with EMAIL_FROM's address.
  */
 export function mailTransportFromEnv(
   env: Record<string, string | undefined> = process.env
 ): MailTransport | null {
-  const from = env.EMAIL_FROM?.trim();
+  const from = productSender(env.EMAIL_FROM);
   if (!from) return null;
   const server = env.EMAIL_SERVER?.trim();
   if (server) return smtpTransport(server, from);

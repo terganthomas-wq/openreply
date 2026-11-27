@@ -19,6 +19,7 @@
  * Pure: no database, no clock, no environment.
  */
 
+import { PRODUCT_NAME } from "@/lib/brand";
 import type { ListedReason, LostTapResult } from "@/lib/instagram/lost-tap-state";
 import { LOST_TAP_SPACING_MS } from "@/lib/instagram/lost-tap-state";
 import { catchUpSpacingWords, formatDowntime } from "@/lib/ops/connection-all-clear-email";
@@ -111,17 +112,17 @@ const LISTED_REASON_WORDS: Record<AlertLocale, Record<ListedReason, string>> = {
     window: "Instagram erlaubt eine Antwort nur bis 24 Stunden nach dem Tipp.",
     campaign: "Die Kampagne ist pausiert.",
     replied:
-      "Danach kam von deinem Konto eine Nachricht, die nicht OpenReply geschickt hat. Damit nichts doppelt ankommt, macht OpenReply hier nicht weiter.",
+      `Danach kam von deinem Konto eine Nachricht, die nicht ${PRODUCT_NAME} geschickt hat. Damit nichts doppelt ankommt, macht ${PRODUCT_NAME} hier nicht weiter.`,
     unclear:
-      "Mehrere deiner Kampagnen haben einen Button mit diesem Text, und OpenReply kann nicht erkennen, ob der Tipp dieser Kampagne galt.",
+      `Mehrere deiner Kampagnen haben einen Button mit diesem Text, und ${PRODUCT_NAME} kann nicht erkennen, ob der Tipp dieser Kampagne galt.`,
   },
   en: {
     window: "Instagram allows an answer only within 24 hours of the tap.",
     campaign: "the campaign is paused.",
     replied:
-      "after it, a message came from your account that OpenReply did not send. So that nothing arrives twice, OpenReply does not continue here.",
+      `after it, a message came from your account that ${PRODUCT_NAME} did not send. So that nothing arrives twice, ${PRODUCT_NAME} does not continue here.`,
     unclear:
-      "several of your campaigns have a button with this text, and OpenReply cannot tell whether the tap was meant for this campaign.",
+      `several of your campaigns have a button with this text, and ${PRODUCT_NAME} cannot tell whether the tap was meant for this campaign.`,
   },
 };
 
@@ -129,11 +130,11 @@ const COPY: Record<AlertLocale, Copy> = {
   de: {
     subject: {
       alert: "Instagram gibt keine Button-Tipps weiter: Nach der ersten DM passiert nichts",
-      reminder: "Erinnerung: Instagram gibt noch immer keine Button-Tipps an OpenReply weiter",
+      reminder: `Erinnerung: Instagram gibt noch immer keine Button-Tipps an ${PRODUCT_NAME} weiter`,
     },
-    allClearSubject: "Entwarnung: Instagram gibt wieder Button-Tipps an OpenReply weiter",
+    allClearSubject: `Entwarnung: Instagram gibt wieder Button-Tipps an ${PRODUCT_NAME} weiter`,
     greeting: "Hallo,",
-    what: "Instagram gibt gerade keine Button-Tipps, DMs und Lesebestätigungen an OpenReply weiter. Kommentare kommen an, aber nach der ersten DM passiert nichts.",
+    what: `Instagram gibt gerade keine Button-Tipps, DMs und Lesebestätigungen an ${PRODUCT_NAME} weiter. Kommentare kommen an, aber nach der ersten DM passiert nichts.`,
     since: ({ date, time, account }) =>
       `Seit dem ${date} um ${time} Uhr ist für dein Instagram-Konto ${account} nichts davon angekommen, obwohl seitdem mehrere Leute deine erste DM bekommen haben.`,
     reminderLead: "Das ist die Erinnerung: Seit über 24 Stunden ist nichts davon angekommen.",
@@ -152,8 +153,8 @@ const COPY: Record<AlertLocale, Copy> = {
     fixTitle: "So behebst du es (dauert etwa zwei Minuten):",
     fixOpen: (url) =>
       url
-        ? `Öffne die Einstellungen von OpenReply: ${url}`
-        : "Öffne in OpenReply die Einstellungen.",
+        ? `Öffne die Einstellungen von ${PRODUCT_NAME}: ${url}`
+        : `Öffne in ${PRODUCT_NAME} die Einstellungen.`,
     fixSteps: [
       "Tippe auf „Neu verbinden“ und melde dich bei Meta an.",
       "Wähle dein Instagram-Konto und, falls es mit einer Facebook-Seite verknüpft ist, auch diese Seite. Erlaube alle Berechtigungen.",
@@ -164,12 +165,12 @@ const COPY: Record<AlertLocale, Copy> = {
     ends: "Sobald wieder ein Button-Tipp, eine DM oder eine Lesebestätigung ankommt, ist die Warnung von selbst weg, und du bekommst eine kurze Entwarnung.",
     footer: {
       alert:
-        "Diese E-Mail hat deine OpenReply-Installation automatisch geschickt. Kommt in 24 Stunden immer noch nichts an, bekommst du einmal eine Erinnerung.",
+        `Diese E-Mail hat dir ${PRODUCT_NAME} automatisch geschickt. Kommt in 24 Stunden immer noch nichts an, bekommst du einmal eine Erinnerung.`,
       reminder:
-        "Diese E-Mail hat deine OpenReply-Installation automatisch geschickt. Weitere Erinnerungen kommen nicht. Sobald wieder etwas ankommt, bekommst du eine kurze Entwarnung; wie es steht, siehst du jederzeit im Dashboard.",
+        `Diese E-Mail hat dir ${PRODUCT_NAME} automatisch geschickt. Weitere Erinnerungen kommen nicht. Sobald wieder etwas ankommt, bekommst du eine kurze Entwarnung; wie es steht, siehst du jederzeit im Dashboard.`,
     },
     back: (account) =>
-      `Instagram gibt wieder Button-Tipps, DMs und Lesebestätigungen an OpenReply weiter (dein Konto ${account}).`,
+      `Instagram gibt wieder Button-Tipps, DMs und Lesebestätigungen an ${PRODUCT_NAME} weiter (dein Konto ${account}).`,
     lasted: ({ duration, from, to }) =>
       from.date === to.date
         ? `Die Störung dauerte etwa ${duration}: am ${from.date} von ${from.time} bis ${to.time} Uhr.`
@@ -180,27 +181,27 @@ const COPY: Record<AlertLocale, Copy> = {
         : `Schon davor kam einmal nichts an: vom ${from.date} um ${from.time} Uhr bis zum ${to.date} um ${to.time} Uhr, etwa ${duration}.`,
     when: (many) => (many ? "in diesen Zeiten" : "in dieser Zeit"),
     lostTaps: (when) =>
-      `Wer ${when} in deiner ersten DM auf den Button getippt hat, hat nichts bekommen: Der Tipp kam nicht bei OpenReply an. In Instagram siehst du so einen Tipp in der Unterhaltung als Nachricht mit dem Text des Buttons.`,
+      `Wer ${when} in deiner ersten DM auf den Button getippt hat, hat nichts bekommen: Der Tipp kam nicht bei ${PRODUCT_NAME} an. In Instagram siehst du so einen Tipp in der Unterhaltung als Nachricht mit dem Text des Buttons.`,
     continued: (count, spacing, when) =>
       count === 1
-        ? `1 Person hat ${when} auf den Button in deiner ersten DM getippt, ohne dass der Tipp ankam. OpenReply hat das in der Unterhaltung gefunden und macht bei ihr jetzt weiter, als wäre der Tipp gleich angekommen.`
-        : `${count} Leute haben ${when} auf den Button in deiner ersten DM getippt, ohne dass der Tipp ankam. OpenReply hat das in den Unterhaltungen gefunden und macht bei ihnen jetzt nach und nach weiter, als wäre der Tipp gleich angekommen, etwa bei einer Person alle ${spacing}.`,
+        ? `1 Person hat ${when} auf den Button in deiner ersten DM getippt, ohne dass der Tipp ankam. ${PRODUCT_NAME} hat das in der Unterhaltung gefunden und macht bei ihr jetzt weiter, als wäre der Tipp gleich angekommen.`
+        : `${count} Leute haben ${when} auf den Button in deiner ersten DM getippt, ohne dass der Tipp ankam. ${PRODUCT_NAME} hat das in den Unterhaltungen gefunden und macht bei ihnen jetzt nach und nach weiter, als wäre der Tipp gleich angekommen, etwa bei einer Person alle ${spacing}.`,
     noneLost: (complete, when) =>
       complete
-        ? `OpenReply hat in den Unterhaltungen nachgesehen: ${capitalize(when)} ist kein Button-Tipp verloren gegangen.`
-        : `In den Unterhaltungen, in die OpenReply schauen konnte, ist ${when} kein Button-Tipp verloren gegangen.`,
+        ? `${PRODUCT_NAME} hat in den Unterhaltungen nachgesehen: ${capitalize(when)} ist kein Button-Tipp verloren gegangen.`
+        : `In den Unterhaltungen, in die ${PRODUCT_NAME} schauen konnte, ist ${when} kein Button-Tipp verloren gegangen.`,
     // Stands on its own: no tap may have been continued before it.
     listedIntro: (count, when) =>
       count === 1
-        ? `Bei 1 Person, die ${when} getippt hat, konnte OpenReply nicht mehr weitermachen:`
-        : `Bei ${count} Leuten, die ${when} getippt haben, konnte OpenReply nicht mehr weitermachen:`,
+        ? `Bei 1 Person, die ${when} getippt hat, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`
+        : `Bei ${count} Leuten, die ${when} getippt haben, konnte ${PRODUCT_NAME} nicht mehr weitermachen:`,
     listedItem: ({ person, campaign, date, time, reason }) =>
       `${person}, Kampagne „${campaign}“, getippt am ${date} um ${time} Uhr: ${LISTED_REASON_WORDS.de[reason]}`,
     noName: "(ohne Namen)",
     listedMore: (count) =>
       count === 1
-        ? "… und 1 weitere Person, die du in der Diagnose von OpenReply findest."
-        : `… und ${count} weitere, die du in der Diagnose von OpenReply findest.`,
+        ? `… und 1 weitere Person, die du in der Diagnose von ${PRODUCT_NAME} findest.`
+        : `… und ${count} weitere, die du in der Diagnose von ${PRODUCT_NAME} findest.`,
     writeYourself: (count) =>
       count === 1
         ? "Schau dir die Unterhaltung am besten selbst in Instagram an und schick der Person, worum sie gebeten hat, falls sie es noch nicht hat."
@@ -215,20 +216,20 @@ const COPY: Record<AlertLocale, Copy> = {
         : `${count} Leute haben ${when} deine erste DM bekommen, aber nicht auf den Button getippt.`,
     notChecked: (count) =>
       count === 1
-        ? "Bei 1 Person konnte OpenReply nicht nachsehen. Schau dort selbst in Instagram in die Unterhaltung."
-        : `Bei ${count} Leuten konnte OpenReply nicht nachsehen. Schau dort selbst in Instagram in die Unterhaltungen.`,
-    gaveUp: "Die Suche hat zu lange gedauert: OpenReply hat sie nach 24 Stunden beendet.",
+        ? `Bei 1 Person konnte ${PRODUCT_NAME} nicht nachsehen. Schau dort selbst in Instagram in die Unterhaltung.`
+        : `Bei ${count} Leuten konnte ${PRODUCT_NAME} nicht nachsehen. Schau dort selbst in Instagram in die Unterhaltungen.`,
+    gaveUp: `Die Suche hat zu lange gedauert: ${PRODUCT_NAME} hat sie nach 24 Stunden beendet.`,
     allClearFooter:
-      "Diese E-Mail hat deine OpenReply-Installation automatisch geschickt. Die Störung siehst du auch in der Diagnose.",
+      `Diese E-Mail hat dir ${PRODUCT_NAME} automatisch geschickt. Die Störung siehst du auch in der Diagnose.`,
   },
   en: {
     subject: {
       alert: "Instagram is not passing on button taps: nothing happens after the first DM",
-      reminder: "Reminder: Instagram is still not passing button taps on to OpenReply",
+      reminder: `Reminder: Instagram is still not passing button taps on to ${PRODUCT_NAME}`,
     },
-    allClearSubject: "All-clear: Instagram passes button taps on to OpenReply again",
+    allClearSubject: `All-clear: Instagram passes button taps on to ${PRODUCT_NAME} again`,
     greeting: "Hello,",
-    what: "Instagram is not passing button taps, DMs and read receipts on to OpenReply right now. Comments arrive, but nothing happens after the first DM.",
+    what: `Instagram is not passing button taps, DMs and read receipts on to ${PRODUCT_NAME} right now. Comments arrive, but nothing happens after the first DM.`,
     since: ({ date, time, account }) =>
       `Since ${date}, ${time} UTC none of them has arrived for your Instagram account ${account}, although several people have got your first DM since.`,
     reminderLead: "This is the reminder: none of them has arrived for more than 24 hours.",
@@ -246,7 +247,7 @@ const COPY: Record<AlertLocale, Copy> = {
     ],
     fixTitle: "To fix it (takes about two minutes):",
     fixOpen: (url) =>
-      url ? `Open OpenReply's settings: ${url}` : "Open the settings in OpenReply.",
+      url ? `Open ${PRODUCT_NAME}'s settings: ${url}` : `Open the settings in ${PRODUCT_NAME}.`,
     fixSteps: [
       "Tap “Reconnect” and log in with Meta.",
       "Choose your Instagram account and, if it is linked to a Facebook Page, that Page too. Allow all permissions.",
@@ -257,12 +258,12 @@ const COPY: Record<AlertLocale, Copy> = {
     ends: "As soon as a button tap, a DM or a read receipt arrives again, the warning goes away by itself and you get a short all-clear.",
     footer: {
       alert:
-        "This e-mail was sent automatically by your OpenReply installation. If nothing has arrived in 24 hours, you get one reminder.",
+        `This e-mail was sent to you automatically by ${PRODUCT_NAME}. If nothing has arrived in 24 hours, you get one reminder.`,
       reminder:
-        "This e-mail was sent automatically by your OpenReply installation. No further reminders follow. As soon as something arrives again, you get a short all-clear; the dashboard always shows where it stands.",
+        `This e-mail was sent to you automatically by ${PRODUCT_NAME}. No further reminders follow. As soon as something arrives again, you get a short all-clear; the dashboard always shows where it stands.`,
     },
     back: (account) =>
-      `Instagram passes button taps, DMs and read receipts on to OpenReply again (your account ${account}).`,
+      `Instagram passes button taps, DMs and read receipts on to ${PRODUCT_NAME} again (your account ${account}).`,
     lasted: ({ duration, from, to }) =>
       from.date === to.date
         ? `It lasted about ${duration}: on ${from.date} from ${from.time} to ${to.time} UTC.`
@@ -273,27 +274,27 @@ const COPY: Record<AlertLocale, Copy> = {
         : `Before that, nothing arrived either from ${from.date}, ${from.time} UTC to ${to.date}, ${to.time} UTC, about ${duration}.`,
     when: (many) => (many ? "during those times" : "in that time"),
     lostTaps: (when) =>
-      `Whoever tapped the button in your first DM ${when} got nothing: the tap did not reach OpenReply. In Instagram such a tap shows in the conversation as a message with the button's text.`,
+      `Whoever tapped the button in your first DM ${when} got nothing: the tap did not reach ${PRODUCT_NAME}. In Instagram such a tap shows in the conversation as a message with the button's text.`,
     continued: (count, spacing, when) =>
       count === 1
-        ? `1 person tapped the button in your first DM ${when}, and the tap got lost. OpenReply found it in the conversation and continues with them now as if the tap had arrived.`
-        : `${count} people tapped the button in your first DM ${when}, and the taps got lost. OpenReply found them in the conversations and continues with them now as if the taps had arrived, one after the other, about one person every ${spacing}.`,
+        ? `1 person tapped the button in your first DM ${when}, and the tap got lost. ${PRODUCT_NAME} found it in the conversation and continues with them now as if the tap had arrived.`
+        : `${count} people tapped the button in your first DM ${when}, and the taps got lost. ${PRODUCT_NAME} found them in the conversations and continues with them now as if the taps had arrived, one after the other, about one person every ${spacing}.`,
     noneLost: (complete, when) =>
       complete
-        ? `OpenReply looked through the conversations: no button tap got lost ${when}.`
-        : `In the conversations OpenReply could look at, no button tap got lost ${when}.`,
+        ? `${PRODUCT_NAME} looked through the conversations: no button tap got lost ${when}.`
+        : `In the conversations ${PRODUCT_NAME} could look at, no button tap got lost ${when}.`,
     // Stands on its own: no tap may have been continued before it.
     listedIntro: (count, when) =>
       count === 1
-        ? `1 person tapped the button ${when}, but OpenReply could no longer continue with them:`
-        : `${count} people tapped the button ${when}, but OpenReply could no longer continue with them:`,
+        ? `1 person tapped the button ${when}, but ${PRODUCT_NAME} could no longer continue with them:`
+        : `${count} people tapped the button ${when}, but ${PRODUCT_NAME} could no longer continue with them:`,
     listedItem: ({ person, campaign, date, time, reason }) =>
       `${person}, campaign “${campaign}”, tapped on ${date}, ${time} UTC: ${LISTED_REASON_WORDS.en[reason]}`,
     noName: "(no name)",
     listedMore: (count) =>
       count === 1
-        ? "… and 1 more person, whom you find in OpenReply's Diagnostics."
-        : `… and ${count} more, whom you find in OpenReply's Diagnostics.`,
+        ? `… and 1 more person, whom you find in ${PRODUCT_NAME}'s Diagnostics.`
+        : `… and ${count} more, whom you find in ${PRODUCT_NAME}'s Diagnostics.`,
     writeYourself: (count) =>
       count === 1
         ? "Best look at the conversation yourself in Instagram and send the person what they asked for, if they do not have it yet."
@@ -308,11 +309,11 @@ const COPY: Record<AlertLocale, Copy> = {
         : `${count} people got your first DM ${when} but did not tap the button.`,
     notChecked: (count) =>
       count === 1
-        ? "OpenReply could not look at the conversation of 1 person. Check it yourself in Instagram."
-        : `OpenReply could not look at the conversations of ${count} people. Check them yourself in Instagram.`,
-    gaveUp: "The search took too long: OpenReply ended it after 24 hours.",
+        ? `${PRODUCT_NAME} could not look at the conversation of 1 person. Check it yourself in Instagram.`
+        : `${PRODUCT_NAME} could not look at the conversations of ${count} people. Check them yourself in Instagram.`,
+    gaveUp: `The search took too long: ${PRODUCT_NAME} ended it after 24 hours.`,
     allClearFooter:
-      "This e-mail was sent automatically by your OpenReply installation. Diagnostics shows it as well.",
+      `This e-mail was sent to you automatically by ${PRODUCT_NAME}. Diagnostics shows it as well.`,
   },
 };
 

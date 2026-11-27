@@ -29,6 +29,7 @@ import {
   readMessagingSilenceResult,
   type MessagingSilenceIncident,
 } from "../lib/instagram/messaging-silence-incident";
+import { PRODUCT_NAME } from "../lib/brand";
 
 const SILENCE: MessagingSilenceIncident = {
   accountId: "account_1",
@@ -115,7 +116,7 @@ describe("the banner above every page", () => {
     // The server knows no time zone: the time comes with the browser.
     expect(html).toContain("@thomas.tergan: keine Button-Tipps, DMs und Lesebestätigungen");
     expect(html).toContain(
-      "Instagram gibt gerade keine Button-Tipps, DMs und Lesebestätigungen an OpenReply weiter. Kommentare kommen an, aber nach der ersten DM passiert nichts."
+      `Instagram gibt gerade keine Button-Tipps, DMs und Lesebestätigungen an ${PRODUCT_NAME} weiter. Kommentare kommen an, aber nach der ersten DM passiert nichts.`
     );
     expect(html).toContain(
       "Meistens steckt eins davon dahinter: Instagram wurde mit einer Facebook-Seite verknüpft oder davon getrennt (dann beim Neu verbinden die Seite mit auswählen), in Instagram ist „Zugriff auf Nachrichten erlauben“ ausgeschaltet, oder in der Business Suite ist unter „Weiterleiten von Unterhaltungen“ eine andere App als Standard für Instagram eingetragen."
@@ -188,7 +189,7 @@ describe("the texts", () => {
     "After the missing button taps",
     "@{account}: button taps arrive again since {time}",
     "No button taps, DMs or read receipts arrived from {from} to {to}.",
-    "Whoever tapped the button in your first DM in that time got nothing: the tap did not reach OpenReply. In Instagram such a tap shows in the conversation as a message with the button's text.",
+    "Whoever tapped the button in your first DM in that time got nothing: the tap did not reach {product}. In Instagram such a tap shows in the conversation as a message with the button's text.",
     "Instagram passes on no button taps, DMs or read receipts for @{account} since {time}.",
     "Button taps, DMs and read receipts for @{account} arrive again.",
     "Alert e-mail about the missing button taps of @{account} sent. Recipients: {count}",
