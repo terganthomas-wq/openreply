@@ -16,6 +16,8 @@ interface DmLog {
   commenterId: string;
   commenterName: string | null;
   commentText: string;
+  /** B6: the person unsent the DM, and its text was removed then. */
+  textRemovedAt: string | null;
   status: string;
   errorMessage: string | null;
   createdAt: string;
@@ -174,7 +176,16 @@ export default function LogsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-4 max-w-[200px] sm:px-6">
-                      <span className="text-muted truncate block">{log.commentText}</span>
+                      {log.textRemovedAt ? (
+                        <span
+                          className="text-muted italic truncate block"
+                          title={t("Unsent by the person; its text was deleted")}
+                        >
+                          {t("Message unsent")}
+                        </span>
+                      ) : (
+                        <span className="text-muted truncate block">{log.commentText}</span>
+                      )}
                     </td>
                     <td className="px-4 py-4 sm:px-6">
                       <span className="text-muted">{log.automation.name}</span>

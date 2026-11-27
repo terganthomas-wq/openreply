@@ -317,6 +317,25 @@ async function noteWaitingJob(
   }
 }
 
+/**
+ * Jobs that no longer wait for the account's pause because they were removed
+ * from the queue (B6: the copies of a DM its sender unsent,
+ * lib/conversation/unsent.ts), so Diagnostics does not count them. Best
+ * effort, as the count is.
+ */
+export async function forgetWaitingJobs(
+  instagramAccountId: string,
+  jobIds: readonly string[]
+): Promise<void> {
+  if (jobIds.length === 0) return;
+  try {
+    await getRedisConnection().zrem(waitingKey(instagramAccountId), ...jobIds);
+  } catch {
+    // No detail: a Redis error can name the server.
+    console.error("[Pause] Could not uncount removed jobs");
+  }
+}
+
 /** How many jobs wait for the account's pause to end. */
 export async function countPausedJobs(
   instagramAccountId: string,

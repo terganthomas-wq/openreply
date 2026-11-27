@@ -541,6 +541,33 @@ describe("GET /api/contacts?id= (one contact's history)", () => {
     expect(data.canManage).toBe(true);
   });
 
+  // B6: an unsent DM's row has no text any more and says so.
+  it("marks a DM the person unsent, without its text", async () => {
+    mockContext.mockResolvedValue({ workspaceId: WORKSPACE, role: "MEMBER" });
+    mockPrisma.dmLog.findMany.mockResolvedValue([
+      {
+        id: "log_unsent",
+        commentId: "dm:mid_1",
+        commentText: "",
+        textRemovedAt: new Date("2026-11-20T10:05:00.000Z"),
+        status: "SENT",
+        createdAt: new Date("2026-11-20T10:00:00.000Z"),
+        automationId: "campaign_1",
+        automation: { name: "Reel 12" },
+      },
+    ]);
+
+    const { data } = await (await get(`?id=${CONTACT.id}`)).json();
+
+    expect(mockPrisma.dmLog.findMany.mock.calls[0][0].select).toMatchObject({
+      commentText: true,
+      textRemovedAt: true,
+    });
+    expect(data.timeline).toEqual([
+      expect.objectContaining({ key: "message:log_unsent", kind: "dm", text: null, unsent: true }),
+    ]);
+  });
+
   it("shows the latest 100 DM log rows and 50 clicks and says when there are more", async () => {
     mockPrisma.dmLog.findMany.mockResolvedValue(
       Array.from({ length: 101 }, (_, i) => ({

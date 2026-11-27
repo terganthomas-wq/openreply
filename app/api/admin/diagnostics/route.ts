@@ -89,6 +89,8 @@ export async function GET() {
         status: true,
         commentId: true,
         commentText: true,
+        // B6: an unsent DM says so instead of showing an empty text.
+        textRemovedAt: true,
         errorMessage: true,
         updatedAt: true,
         automation: { select: { name: true } },

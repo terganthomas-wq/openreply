@@ -64,6 +64,7 @@ export interface DemoWorkspaceReport {
     id: string;
     status: string;
     commentText: string;
+    textRemovedAt: Date | null;
     errorMessage: string | null;
     updatedAt: Date;
     automation: { name: string };
@@ -157,6 +158,7 @@ export async function demoWorkspaceReports(now: number = Date.now()): Promise<De
             id: true,
             status: true,
             commentText: true,
+            textRemovedAt: true,
             errorMessage: true,
             updatedAt: true,
             automation: { select: { name: true } },

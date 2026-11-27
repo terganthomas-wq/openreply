@@ -221,6 +221,7 @@ import { afterLinkDelivered } from "../lib/queue/after-delivery";
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
+import { unsentMarkerKey } from "../lib/conversation/unsent";
 import { FakeRedis } from "./helpers/fake-redis";
 import {
   FOLLOW_BUTTON_FALLBACK,
@@ -6689,5 +6690,208 @@ describe("DM Worker — read fallback and follow-up only inside the messaging wi
         error.mockRestore();
       }
     });
+  });
+});
+
+// B6 (Meta submission plan, part B): the webhook route marks a DM its sender
+// unsent (lib/conversation/unsent.ts). The worker answers no marked DM,
+// records no sender for it, and scrubs the DM's text from the job and from
+// the DM log rows it may have written meanwhile.
+describe("DM Worker — a DM its sender unsent", () => {
+  const MID = "mid:unsent/1";
+  const MARKER = unsentMarkerKey(MID);
+  const dmCampaign = {
+    ...mockAutomation,
+    dmTriggerEnabled: true,
+    requireFollow: false,
+    followPromptMessage: null,
+    followPromptButtonLabel: null,
+  };
+  // The scrub of the DM's log rows, as the webhook route does it too.
+  const SCRUB = {
+    where: {
+      instagramAccountId: "ig_account_row_1",
+      commenterId: "commenter_999",
+      commentId: `dm:${MID}`,
+      OR: [{ textRemovedAt: null }, { commentText: { not: "" } }],
+    },
+    data: { commentText: "", textRemovedAt: expect.any(Date) },
+  };
+  let redis: FakeRedis;
+
+  function messageJob(data: Record<string, unknown> = {}) {
+    return {
+      name: "process-message",
+      data: {
+        instagramAccountId: "ig_456",
+        accountConnectionId: "ig_account_row_1",
+        messageId: MID,
+        messageText: "LINK bitte",
+        senderId: "commenter_999",
+        ...data,
+      },
+      id: "message_job_unsent",
+      attemptsMade: 0,
+      timestamp: Date.now() - 1000,
+      updateData: vi.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  const unsend = () => redis.set(MARKER, "1", "PX", 7 * 24 * 60 * 60_000);
+  const sends = () =>
+    mockSendDirectMessage.mock.calls.length +
+    mockSendDirectMessageWithLinkButton.mock.calls.length +
+    mockSendDirectMessageWithButton.mock.calls.length;
+
+  beforeEach(() => {
+    redis = new FakeRedis();
+    vi.mocked(getRedisConnection).mockReturnValue(redis as never);
+    mockPrisma.automation.findMany.mockResolvedValue([dmCampaign]);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("does not answer a DM unsent before its job runs, records no sender, and scrubs the job", async () => {
+    await unsend();
+    const job = messageJob();
+
+    await expect(getProcessor()(job)).resolves.toBeUndefined();
+
+    expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
+    expect(mockDecryptToken).not.toHaveBeenCalled();
+    expect(sends()).toBe(0);
+    expect(job.updateData).toHaveBeenCalledWith({ ...job.data, messageText: "" });
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith(SCRUB);
+  });
+
+  it("stops before it reserves or claims a reply when the DM is unsent while Instagram is asked, then scrubs the job", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...dmCampaign, requireFollow: true }]);
+    mockGetUserFollowStatus.mockImplementation(async () => {
+      await unsend();
+      return true;
+    });
+    const job = messageJob();
+
+    await expect(getProcessor()(job)).resolves.toBeUndefined();
+
+    expect(mockGetUserFollowStatus).toHaveBeenCalledTimes(1);
+    expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+    expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+    expect(sends()).toBe(0);
+    expect(afterLinkDelivered).not.toHaveBeenCalled();
+    // The DM arrived before it was unsent: its sender was recorded then.
+    expect(mockPrisma.contact.upsert).toHaveBeenCalledTimes(1);
+    expect(job.updateData).toHaveBeenCalledWith({ ...job.data, messageText: "" });
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith(SCRUB);
+  });
+
+  it("queues no copy for the account's pause once the DM is unsent", async () => {
+    const until = Date.now() + 10 * 60_000;
+    await redis.set("meta:pause:ig_456", String(until), "PX", 10 * 60_000);
+    mockPrisma.contact.upsert.mockImplementation(async () => {
+      await unsend();
+      return { id: "contact_1", username: "commenter_user", lastInteractionAt: null };
+    });
+    const job = messageJob();
+
+    await expect(getProcessor()(job)).resolves.toBeUndefined();
+
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+    // Nothing waits, so no row says so.
+    expect(mockPrisma.dmLog.create).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PENDING" }) })
+    );
+    expect(job.updateData).toHaveBeenCalledWith({ ...job.data, messageText: "" });
+  });
+
+  it("scrubs the DM log row a failed reply wrote with the text while the DM was unsent", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      { ...dmCampaign, instagramAccount: { ...dmCampaign.instagramAccount, accessToken: "" } },
+    ]);
+    mockPrisma.dmLog.upsert.mockImplementation(async () => {
+      await unsend();
+      return {};
+    });
+    const job = messageJob();
+
+    await getProcessor()(job);
+
+    expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ commentText: "LINK bitte", status: "FAILED" }),
+      })
+    );
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenLastCalledWith(SCRUB);
+    expect(job.updateData).toHaveBeenCalledWith({ ...job.data, messageText: "" });
+  });
+
+  it("scrubs a DM log row found by the account's business id for a job without its connection", async () => {
+    await unsend();
+    const job = messageJob({ accountConnectionId: undefined });
+
+    await getProcessor()(job);
+
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+      ...SCRUB,
+      where: {
+        instagramAccount: { instagramId: "ig_456" },
+        commenterId: "commenter_999",
+        commentId: `dm:${MID}`,
+        OR: [{ textRemovedAt: null }, { commentText: { not: "" } }],
+      },
+    });
+  });
+
+  it("answers a DM nobody unsent as before and leaves its job's data alone", async () => {
+    const job = messageJob();
+
+    await getProcessor()(job);
+
+    expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+    expect(job.updateData).not.toHaveBeenCalled();
+    // At the start, before the reply is reserved and when the job ends.
+    expect(redis.commands.filter((command) => command === `GET ${MARKER}`)).toHaveLength(3);
+  });
+
+  it("answers as usual when Redis cannot say whether the DM was unsent", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getRedisConnection).mockReturnValue({
+      get: () => Promise.reject(new Error("connect ECONNREFUSED")),
+    } as never);
+    const job = messageJob();
+
+    await getProcessor()(job);
+
+    expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+    expect(job.updateData).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      "[Unsent] Marker not checked (Redis failed or was slow); handled as usual"
+    );
+  });
+
+  it("records no sender for a DM without text unsent before its job runs", async () => {
+    await unsend();
+
+    await getProcessor()({
+      name: "process-dm-sender",
+      data: {
+        instagramAccountId: "ig_456",
+        accountConnectionId: "ig_account_row_1",
+        messageId: MID,
+        senderId: "commenter_999",
+      },
+      id: "dmsender_unsent",
+      attemptsMade: 0,
+      timestamp: Date.now(),
+    });
+
+    expect(mockPrisma.instagramAccount.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
   });
 });

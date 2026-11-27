@@ -414,6 +414,9 @@ model DmLog {
   attempts      Int      @default(0)
   dmSentAt      DateTime?
   errorMessage  String?
+  /// B6: the person unsent this DM ("dm:<mid>" rows); its text (commentText)
+  /// was removed then (lib/conversation/unsent.ts).
+  textRemovedAt DateTime?
 
   // The public comment reply is delivered independently of the DM, so its
   // outcome is tracked separately. publicReplySentAt makes it idempotent across

@@ -1,6 +1,7 @@
 /**
- * An in-memory stand-in for the few Redis commands the account pause and the
- * usage warnings use, with expiry on the (possibly faked) clock.
+ * An in-memory stand-in for the few Redis commands the account pause, the
+ * usage warnings and the unsent-message marker (B6) use, with expiry on the
+ * (possibly faked) clock.
  *
  * `eval` runs the account pause's script (lib/queue/account-pause.ts) the way
  * its Lua does: set or extend, never shorten. It also runs the counter of the
@@ -33,6 +34,12 @@ export class FakeRedis {
   async get(key: string): Promise<string | null> {
     this.commands.push(`GET ${key}`);
     return this.live(key)?.value ?? null;
+  }
+
+  async mget(...keys: (string | string[])[]): Promise<(string | null)[]> {
+    const flat = keys.flat();
+    this.commands.push(`MGET ${flat.join(" ")}`);
+    return flat.map((key) => this.live(key)?.value ?? null);
   }
 
   /** The time left on a key in ms, like PTTL (-2 missing, -1 no expiry). */
@@ -114,6 +121,14 @@ export class FakeRedis {
       this.sortedSets.set(key, set);
     }
     return set;
+  }
+
+  async zrem(key: string, ...members: string[]) {
+    this.commands.push(`ZREM ${key} ${members.join(" ")}`);
+    const set = this.sortedSet(key);
+    let removed = 0;
+    for (const member of members) if (set.members.delete(member)) removed += 1;
+    return removed;
   }
 
   async zcount(key: string, min: string | number, max: string | number) {

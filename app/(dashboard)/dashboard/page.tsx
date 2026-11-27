@@ -34,6 +34,8 @@ interface DashboardStats {
     id: string;
     commenterName: string | null;
     commentText: string;
+    /** B6: the person unsent the DM, and its text was removed then. */
+    textRemovedAt?: string | null;
     status: string;
     createdAt: string;
     automation: { name: string };
@@ -191,7 +193,16 @@ export default function DashboardPage() {
                     {log.instagramAccount
                       ? `@${log.instagramAccount.username} · `
                       : ""}
-                    {log.commentText}
+                    {log.textRemovedAt ? (
+                      <span
+                        className="italic"
+                        title={t("Unsent by the person; its text was deleted")}
+                      >
+                        {t("Message unsent")}
+                      </span>
+                    ) : (
+                      log.commentText
+                    )}
                   </p>
                 </div>
                 <StatusBadge status={log.status} />

@@ -1,8 +1,16 @@
 import { prisma } from '@/lib/db/client';
 import { COMMENT_JOB_NAME, DM_SENDER_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME } from '@/lib/queue/client';
-import { inboundMessagingAccountIds, parseCommentEvents, parseMessageEvents, parseMessageSenderEvents, parsePostbackEvents, parseReadEvents } from '@/lib/meta/webhook';
+import { inboundMessagingAccountIds, parseCommentEvents, parseMessageEvents, parseMessageSenderEvents, parsePostbackEvents, parseReadEvents, parseUnsentMessages } from '@/lib/meta/webhook';
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
 import { MANUAL_MATCHED_KEYWORD } from '@/lib/comments/manual';
+import {
+  isTransientCleanupError,
+  messageJobId,
+  recordUnsentCleanupFailure,
+  redactMessageInPayload,
+  removeUnsentCopies,
+  unsentMidsIn,
+} from '@/lib/conversation/unsent';
 import { endMessagingSilencesFor } from '@/lib/instagram/messaging-silence-state';
 
 const OPENING_DM_READ_FALLBACK_DELAY_MS = 5 * 60 * 1000;
@@ -27,11 +35,13 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
   // kept even when no job comes of it (a reaction, an event in `standby`
   // while another app receives the conversation): the messaging silence
   // check (A2, lib/instagram/messaging-silence-check.ts) reads these rows to
-  // tell whether Instagram still passes such events on.
+  // tell whether Instagram still passes such events on. A message the account
+  // itself unsent counts too (B6): its stored copies go below.
   const hasWork =
     [parseCommentEvents, parsePostbackEvents, parseMessageEvents, parseReadEvents]
       .some((parse) => parse(incoming).length > 0) ||
-    inboundMessagingAccountIds(incoming).length > 0;
+    inboundMessagingAccountIds(incoming).length > 0 ||
+    (provider === 'META' && parseUnsentMessages(incoming).length > 0);
   if (!hasWork) return;
   const accounts = await prisma.instagramAccount.findMany({
     where: { instagramId: { in: incoming.entry.map(e => e.id) }, provider, ...(workspaceId ? { workspaceId } : {}) },
@@ -41,8 +51,17 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
   });
   const accountMap = new Map(accounts.map(a => [a.instagramId, a]));
   const allowed = new Set(accountMap.keys());
-  const payload = { ...incoming, entry: incoming.entry.filter(e => allowed.has(e.id)) };
+  let payload = { ...incoming, entry: incoming.entry.filter(e => allowed.has(e.id)) };
   if (!payload.entry.length) return;
+  // B6: a message its sender unsent before this delivery was handled (in the
+  // same delivery, or an original Meta delivers again after its deletion) is
+  // stored without its content, and no job answers it or records its sender
+  // (lib/conversation/unsent.ts). One MGET, only for payloads that hold a
+  // message with content; should Redis fail, the payload is stored as it came.
+  if (provider === 'META') {
+    const unsent = await unsentMidsIn(payload);
+    if (unsent.size > 0) payload = redactMessageInPayload(payload, unsent) ?? payload;
+  }
   const webhookEvent = await prisma.webhookEvent.create({
     data: {
       object:
@@ -146,9 +165,8 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
           // in particular). base64url encodes into exactly the allowed alphabet
           // and stays injective — substituting invalid characters would let two
           // distinct mids collapse onto one job id, silently dropping a reply.
-          jobId: `message_${event.instagramAccountId}_${Buffer.from(
-            event.messageId
-          ).toString("base64url")}`,
+          // B6 removes the job by this id when the DM is unsent.
+          jobId: messageJobId(event.instagramAccountId, event.messageId),
         }
       );
 
@@ -278,6 +296,26 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
             jobId: `read_fallback_${event.instagramAccountId}_${event.userId}_${automation.id}`,
           }
         );
+      }
+    }
+
+    // B6: someone unsent a DM. Its stored copies go now: the DM log text, the
+    // stored notifications of the last 30 days and the jobs that could still
+    // answer it (lib/conversation/unsent.ts); no Meta call. A database or
+    // Redis that is briefly away fails the webhook, so Meta delivers it again
+    // and every step runs again (each is idempotent). Any other error would
+    // fail on every delivery as well: it is written to Diagnostics, and the
+    // webhook goes on.
+    if (provider === 'META') {
+      for (const event of parseUnsentMessages(payload)) {
+        const account = accountMap.get(event.instagramAccountId);
+        if (!account) continue;
+        try {
+          await removeUnsentCopies({ account, senderId: event.senderId, mid: event.mid });
+        } catch (error) {
+          if (isTransientCleanupError(error)) throw error;
+          await recordUnsentCleanupFailure(account.workspaceId, error);
+        }
       }
     }
 

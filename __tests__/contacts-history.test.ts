@@ -161,6 +161,31 @@ describe("a contact's timeline", () => {
       expect.objectContaining({ kind: "tap", text: null, status: "SENT" }),
       expect.objectContaining({ kind: "dm", text: "PROMPT", status: "FAILED" }),
     ]);
+    expect(events.map((event) => event.kind !== "offer" && "unsent" in event && event.unsent)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  // B6: the person unsent the DM, and its text was deleted from the row.
+  it("says a DM was unsent instead of showing its text", () => {
+    const events = timeline({
+      messages: [
+        message({ id: "dm_unsent", commentId: "dm:mid_2", commentText: "", textRemovedAt: at(9), createdAt: at(1) }),
+        message({ id: "dm_kept", commentId: "dm:mid_1", commentText: "PROMPT", textRemovedAt: null, createdAt: at(0) }),
+      ],
+    });
+
+    expect(events).toEqual([
+      expect.objectContaining({ key: "message:dm_unsent", kind: "dm", text: null, unsent: true, status: "SENT" }),
+      expect.objectContaining({ key: "message:dm_kept", kind: "dm", text: "PROMPT", unsent: false }),
+    ]);
+    // A row whose text came back somehow still shows nothing of it.
+    const [stale] = timeline({
+      messages: [message({ id: "dm_stale", commentId: "dm:mid_3", commentText: "PROMPT", textRemovedAt: at(5).toISOString() })],
+    });
+    expect(stale).toMatchObject({ text: null, unsent: true });
   });
 
   it("gives every stage of an offer its own entry with what it adds", () => {

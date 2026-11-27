@@ -52,6 +52,8 @@ interface DiagnosticsData {
     status: string;
     commentId: string;
     commentText: string;
+    /** B6: the person unsent the DM, and its text was removed then. */
+    textRemovedAt?: string | null;
     errorMessage: string | null;
     updatedAt: string;
     automation: { name: string };
@@ -314,9 +316,18 @@ function DmFailureList({ items }: { items: DiagnosticsData["dmFailures"] }) {
             </p>
             <StatusBadge status={item.status} />
           </div>
-          <p className="mt-1 truncate text-xs text-muted">
-            {item.commentText}
-          </p>
+          {item.textRemovedAt ? (
+            <p
+              className="mt-1 truncate text-xs italic text-muted"
+              title={t("Unsent by the person; its text was deleted")}
+            >
+              {t("Message unsent")}
+            </p>
+          ) : (
+            <p className="mt-1 truncate text-xs text-muted">
+              {item.commentText}
+            </p>
+          )}
           {item.errorMessage && (
             <p className="mt-1 text-xs text-error">{item.errorMessage}</p>
           )}

@@ -7,21 +7,34 @@
  * nor queue jobs that would only return without doing anything.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHmac } from "node:crypto";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockPrisma, queueAdd } = vi.hoisted(() => ({
+const { mockPrisma, queueAdd, queueGetJob, queueRemove, state } = vi.hoisted(() => ({
   mockPrisma: {
     instagramAccount: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-    webhookEvent: { create: vi.fn(), update: vi.fn() },
-    dmLog: { findMany: vi.fn() },
+    webhookEvent: {
+      create: vi.fn(),
+      update: vi.fn(),
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    dmLog: { findMany: vi.fn(), updateMany: vi.fn() },
+    contact: { findUnique: vi.fn() },
     operationalEvent: { create: vi.fn() },
   },
   queueAdd: vi.fn(),
+  queueGetJob: vi.fn(),
+  queueRemove: vi.fn(),
+  state: { redis: null as unknown },
 }));
 
 vi.mock("@/lib/db/client", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/queue/client", () => ({
-  getDMQueue: () => ({ add: queueAdd }),
+  getDMQueue: () => ({ add: queueAdd, getJob: queueGetJob, remove: queueRemove }),
+  getRedisConnection: () => state.redis,
   COMMENT_JOB_NAME: "process-comment",
   POSTBACK_JOB_NAME: "process-postback",
   MESSAGE_JOB_NAME: "process-message",
@@ -29,7 +42,15 @@ vi.mock("@/lib/queue/client", () => ({
   LOST_TAP_SEARCH_JOB_NAME: "process-lost-taps",
 }));
 
+import { POST as webhookRoute } from "../app/api/webhook/route";
+import {
+  UNSENT_EVENT_MESSAGE,
+  UNSENT_NOT_SENT,
+  unsentJobIds,
+  unsentMarkerKey,
+} from "../lib/conversation/unsent";
 import { processInstagramWebhook } from "../lib/queue/process-webhook";
+import { FakeRedis } from "./helpers/fake-redis";
 
 type Payload = Parameters<typeof processInstagramWebhook>[0]["payload"];
 type Messaging = NonNullable<Payload["entry"][number]["messaging"]>[number];
@@ -52,13 +73,22 @@ function prismaCallCount(): number {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  state.redis = new FakeRedis();
   mockPrisma.instagramAccount.findMany.mockResolvedValue([
     { id: "account_row_1", instagramId: ACCOUNT, workspaceId: "workspace_1" },
   ]);
   mockPrisma.webhookEvent.create.mockResolvedValue({ id: "webhook_event_1" });
   mockPrisma.webhookEvent.update.mockResolvedValue({});
+  mockPrisma.webhookEvent.findMany.mockReset().mockResolvedValue([]);
+  mockPrisma.webhookEvent.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.webhookEvent.updateMany.mockReset().mockResolvedValue({ count: 1 });
   mockPrisma.dmLog.findMany.mockResolvedValue([]);
+  mockPrisma.dmLog.updateMany.mockReset().mockResolvedValue({ count: 0 });
+  mockPrisma.contact.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.operationalEvent.create.mockReset().mockResolvedValue({});
   queueAdd.mockResolvedValue({});
+  queueGetJob.mockReset().mockResolvedValue(undefined);
+  queueRemove.mockReset().mockResolvedValue(1);
 });
 
 describe("payloads with nothing to do", () => {
@@ -439,5 +469,387 @@ describe("inbound messaging events and the messaging silence", () => {
       provider: "META",
     });
     expect(prismaCallCount()).toBe(0);
+  });
+});
+
+// B6 (Meta submission plan, part B): when someone unsends a DM, its stored
+// copies go within the same webhook request, without a Meta call.
+describe("an unsent DM", () => {
+  const MID = "mid:unsent/1";
+  const NOW = new Date("2026-11-27T12:00:00.000Z");
+  const DAY = 24 * 60 * 60_000;
+  const ids = unsentJobIds(ACCOUNT, MID);
+  const deletion = messagingPayload({
+    sender: { id: READER },
+    recipient: { id: ACCOUNT },
+    timestamp: 2,
+    message: { mid: MID, is_deleted: true },
+  });
+  const original = messagingPayload({
+    sender: { id: READER },
+    recipient: { id: ACCOUNT },
+    timestamp: 1,
+    message: { mid: MID, text: "LINK bitte, meine Nummer ist geheim" },
+  });
+
+  const redis = () => state.redis as FakeRedis;
+  const unsentEvents = () =>
+    mockPrisma.operationalEvent.create.mock.calls.filter(
+      ([args]) => args?.data?.message === UNSENT_EVENT_MESSAGE
+    );
+  const storedPayload = (call = 0) =>
+    mockPrisma.webhookEvent.create.mock.calls[call][0].data.payload as Payload;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("sets the marker for 7 days and removes the 14 jobs that could still answer it, in any state", async () => {
+    queueGetJob.mockImplementation(async (id: string) => ({
+      id,
+      data: { instagramAccountId: ACCOUNT, messageId: MID, messageText: "LINK bitte", senderId: READER },
+      updateData: vi.fn(),
+    }));
+
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+
+    expect(redis().commands).toContain(`SET ${unsentMarkerKey(MID)} 1 PX ${7 * DAY} NX`);
+    expect(redis().pttl(unsentMarkerKey(MID))).toBe(7 * DAY);
+    const all = [ids.base, ...ids.copies, ids.replyWord];
+    expect(all).toHaveLength(14);
+    expect(queueGetJob.mock.calls.map(([id]) => id)).toEqual(all);
+    expect(queueRemove.mock.calls.map(([id]) => id)).toEqual(all);
+    // The copies no longer count as waiting for the account's pause.
+    expect(redis().commands).toContain(`ZREM meta:paused-jobs:${ACCOUNT} ${ids.copies.join(" ")}`);
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ jobs: 14, activeJobScrubbed: false });
+    // An unsent DM queues nothing and asks Meta nothing.
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("removes the text from the job the worker runs right now, which cannot be removed", async () => {
+    const active = {
+      id: ids.base,
+      data: { instagramAccountId: ACCOUNT, messageId: MID, messageText: "LINK bitte", senderId: READER },
+      updateData: vi.fn().mockResolvedValue(undefined),
+    };
+    queueGetJob.mockImplementation(async (id: string) => (id === ids.base ? active : undefined));
+    queueRemove.mockResolvedValue(0);
+
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+
+    expect(active.updateData).toHaveBeenCalledWith({ ...active.data, messageText: "" });
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ jobs: 0, activeJobScrubbed: true });
+  });
+
+  it("removes the text from its DM log rows and stops a reply that still waits", async () => {
+    mockPrisma.dmLog.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 2 });
+
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+
+    const row = { instagramAccountId: "account_row_1", commenterId: READER, commentId: `dm:${MID}` };
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { ...row, status: "PENDING" },
+      data: { status: "FAILED", errorMessage: UNSENT_NOT_SENT },
+    });
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { ...row, OR: [{ textRemovedAt: null }, { commentText: { not: "" } }] },
+      data: { commentText: "", textRemovedAt: NOW },
+    });
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ dmLogs: 2, repliesStopped: 1 });
+  });
+
+  it("removes its content from the account's stored notifications of the last 30 days, found by the mid", async () => {
+    mockPrisma.webhookEvent.findMany.mockResolvedValueOnce([
+      { id: "webhook_event_original", payload: original },
+      // The deletion itself holds nothing more to remove.
+      { id: "webhook_event_1", payload: deletion },
+    ]);
+
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+
+    expect(mockPrisma.webhookEvent.findMany).toHaveBeenCalledWith({
+      where: {
+        createdAt: { gte: new Date(NOW.getTime() - 30 * DAY) },
+        OR: [
+          { payload: { path: ["entry"], array_contains: [{ id: ACCOUNT, messaging: [{ message: { mid: MID } }] }] } },
+          { payload: { path: ["entry"], array_contains: [{ id: ACCOUNT, standby: [{ message: { mid: MID } }] }] } },
+        ],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      skip: 0,
+      take: 50,
+      select: { id: true, payload: true },
+    });
+    expect(mockPrisma.webhookEvent.updateMany).toHaveBeenCalledTimes(1);
+    const [write] = mockPrisma.webhookEvent.updateMany.mock.calls[0];
+    // Written only while the row is as it was read.
+    expect(write.where).toEqual({ id: "webhook_event_original", payload: { equals: original } });
+    expect(write.data.payload.entry[0].messaging[0]).toEqual({
+      sender: { id: READER },
+      recipient: { id: ACCOUNT },
+      timestamp: 1,
+      message: { mid: MID, redacted: true },
+    });
+    expect(JSON.stringify(write.data)).not.toContain("geheim");
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ webhookEvents: 1, webhookEventsComplete: true });
+  });
+
+  it("reads a stored notification again that another writer changed between the read and the write", async () => {
+    // Another clean-up removed a second message of the same notification.
+    const changed = {
+      ...original,
+      entry: [{ ...original.entry[0], messaging: [...original.entry[0].messaging!, { sender: { id: READER }, message: { mid: "mid_2", redacted: true } }] }],
+    };
+    mockPrisma.webhookEvent.findMany.mockResolvedValueOnce([{ id: "webhook_event_original", payload: original }]);
+    mockPrisma.webhookEvent.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    mockPrisma.webhookEvent.findUnique.mockResolvedValueOnce({ payload: changed });
+
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+
+    expect(mockPrisma.webhookEvent.findUnique).toHaveBeenCalledWith({
+      where: { id: "webhook_event_original" },
+      select: { payload: true },
+    });
+    const [, [second]] = mockPrisma.webhookEvent.updateMany.mock.calls;
+    expect(second.where).toEqual({ id: "webhook_event_original", payload: { equals: changed } });
+    expect(second.data.payload.entry[0].messaging.map((item: { message: unknown }) => item.message)).toEqual([
+      { mid: MID, redacted: true },
+      { mid: "mid_2", redacted: true },
+    ]);
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ webhookEvents: 1 });
+  });
+
+  it("writes one INFO event with counts only, and none when Meta delivers the deletion again", async () => {
+    mockPrisma.contact.findUnique.mockResolvedValue({ id: "contact_1" });
+    mockPrisma.dmLog.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+
+    expect(unsentEvents()).toHaveLength(1);
+    const [{ data }] = unsentEvents()[0];
+    expect(data).toEqual({
+      workspaceId: "workspace_1",
+      source: "SYSTEM",
+      level: "INFO",
+      message: "Unsent message: its stored text was removed",
+      payload: {
+        contactId: "contact_1",
+        byAccount: false,
+        dmLogs: 1,
+        repliesStopped: 0,
+        webhookEvents: 0,
+        webhookEventsComplete: true,
+        jobs: 0,
+        activeJobScrubbed: false,
+      },
+    });
+    expect(JSON.stringify(data)).not.toContain(READER);
+    expect(JSON.stringify(data)).not.toContain(MID);
+    // The redelivery ran every step again and found nothing left to change.
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledTimes(4);
+    expect(mockPrisma.webhookEvent.update).toHaveBeenLastCalledWith({
+      where: { id: "webhook_event_1" },
+      data: expect.objectContaining({ status: "PROCESSED" }),
+    });
+  });
+
+  it("stores an original that arrives after its deletion without its content, and queues nothing for it", async () => {
+    await processInstagramWebhook({ payload: deletion, provider: "META" });
+    queueAdd.mockClear();
+    mockPrisma.webhookEvent.create.mockClear();
+    const photo = messagingPayload({
+      sender: { id: READER },
+      recipient: { id: ACCOUNT },
+      message: { mid: MID, attachments: [{ type: "image" }] },
+    });
+
+    for (const late of [original, photo]) {
+      await processInstagramWebhook({ payload: late, provider: "META" });
+    }
+
+    expect(storedPayload(0).entry[0].messaging?.[0].message).toEqual({ mid: MID, redacted: true });
+    expect(storedPayload(1).entry[0].messaging?.[0].message).toEqual({ mid: MID, redacted: true });
+    // Neither the answer nor the sender's record.
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("stores a DM and its deletion in one delivery without the DM's content", async () => {
+    const both: Payload = {
+      object: "instagram",
+      entry: [
+        {
+          id: ACCOUNT,
+          time: 1,
+          messaging: [original.entry[0].messaging![0], deletion.entry[0].messaging![0]],
+        },
+      ],
+    };
+
+    await processInstagramWebhook({ payload: both, provider: "META" });
+
+    expect(storedPayload().entry[0].messaging?.map((item) => item.message)).toEqual([
+      { mid: MID, redacted: true },
+      { mid: MID, is_deleted: true },
+    ]);
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("answers a DM no deletion names as before, after one MGET", async () => {
+    await processInstagramWebhook({ payload: original, provider: "META" });
+
+    expect(redis().commands).toEqual([`MGET ${unsentMarkerKey(MID)}`]);
+    expect(storedPayload()).toEqual(original);
+    expect(queueAdd).toHaveBeenCalledWith(
+      "process-message",
+      expect.objectContaining({ messageId: MID, messageText: original.entry[0].messaging![0].message!.text }),
+      { jobId: ids.base }
+    );
+  });
+
+  it("costs no Redis command for a payload without a message that holds content", async () => {
+    await processInstagramWebhook({
+      payload: messagingPayload({ sender: { id: READER }, recipient: { id: ACCOUNT }, read: { watermark: 1 } }),
+      provider: "META",
+    });
+
+    expect(redis().commands).toEqual([]);
+  });
+
+  it("for a message the account unsent, removes only its content from the stored notifications", async () => {
+    mockPrisma.webhookEvent.findMany.mockResolvedValueOnce([
+      {
+        id: "webhook_event_echo",
+        payload: messagingPayload({
+          sender: { id: ACCOUNT },
+          recipient: { id: READER },
+          message: { mid: MID, text: "Hier ist dein Link", is_echo: true },
+        }),
+      },
+    ]);
+
+    await processInstagramWebhook({
+      payload: messagingPayload({
+        sender: { id: ACCOUNT },
+        recipient: { id: READER },
+        message: { mid: MID, is_deleted: true, is_echo: true },
+      }),
+      provider: "META",
+    });
+
+    expect(queueGetJob).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.webhookEvent.updateMany.mock.calls[0][0].data.payload.entry[0].messaging[0].message).toEqual({
+      mid: MID,
+      is_echo: true,
+      redacted: true,
+    });
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ contactId: null, byAccount: true, webhookEvents: 1 });
+  });
+
+  it("does nothing of this for a Zernio connection", async () => {
+    await processInstagramWebhook({ payload: deletion, provider: "ZERNIO", workspaceId: "workspace_1" });
+    await processInstagramWebhook({ payload: original, provider: "ZERNIO", workspaceId: "workspace_1" });
+
+    expect(redis().commands).toEqual([]);
+    expect(queueGetJob).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.webhookEvent.findMany).not.toHaveBeenCalled();
+    expect(unsentEvents()).toEqual([]);
+  });
+
+  describe("when the clean-up fails", () => {
+    const SECRET = "test_app_secret_b6";
+
+    function signed(payload: unknown) {
+      const body = JSON.stringify(payload);
+      return new NextRequest("https://dm.example.test/api/webhook", {
+        method: "POST",
+        body,
+        headers: {
+          "x-hub-signature-256": `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`,
+        },
+      });
+    }
+
+    beforeEach(() => {
+      vi.stubEnv("FACEBOOK_APP_SECRET", SECRET);
+    });
+
+    it("fails the webhook while the database is briefly away, so Meta delivers it again", async () => {
+      const unreachable = () =>
+        Object.assign(new Error("Can't reach database server at db.internal:5432"), {
+          name: "PrismaClientKnownRequestError",
+          code: "P1001",
+        });
+      mockPrisma.dmLog.updateMany.mockRejectedValueOnce(unreachable());
+
+      await expect(processInstagramWebhook({ payload: deletion, provider: "META" })).rejects.toThrow();
+      expect(mockPrisma.webhookEvent.update).toHaveBeenLastCalledWith({
+        where: { id: "webhook_event_1" },
+        data: expect.objectContaining({ status: "FAILED" }),
+      });
+
+      mockPrisma.dmLog.updateMany.mockRejectedValueOnce(unreachable());
+      expect((await webhookRoute(signed(deletion))).status).toBe(500);
+      expect(
+        mockPrisma.operationalEvent.create.mock.calls.filter(([args]) => args?.data?.level === "ERROR")
+      ).toEqual([]);
+    });
+
+    it("fails it too while Redis does not answer", async () => {
+      vi.useRealTimers();
+      vi.useFakeTimers({ now: NOW });
+      state.redis = Object.assign(new FakeRedis(), { set: () => new Promise(() => {}) });
+
+      const run = processInstagramWebhook({ payload: deletion, provider: "META" });
+      const settled = expect(run).rejects.toThrow("Redis did not answer in time");
+      await vi.advanceTimersByTimeAsync(3_000);
+      await settled;
+
+      state.redis = Object.assign(new FakeRedis(), {
+        set: () => Promise.reject(new Error("Connection is closed.")),
+      });
+      expect((await webhookRoute(signed(deletion))).status).toBe(500);
+    });
+
+    it("answers 200 and writes one ERROR event, class and code only, for an error that would come back", async () => {
+      const refused = () =>
+        Object.assign(new Error("Invalid value 'LINK bitte' for field commentText"), {
+          name: "PrismaClientKnownRequestError",
+          code: "P2025",
+        });
+      mockPrisma.dmLog.updateMany.mockRejectedValueOnce(refused());
+
+      await expect(processInstagramWebhook({ payload: deletion, provider: "META" })).resolves.toBeUndefined();
+
+      expect(mockPrisma.operationalEvent.create).toHaveBeenCalledWith({
+        data: {
+          workspaceId: "workspace_1",
+          source: "SYSTEM",
+          level: "ERROR",
+          message: "Unsent message clean-up failed: PrismaClientKnownRequestError P2025",
+          payload: { error: "PrismaClientKnownRequestError P2025" },
+        },
+      });
+      expect(JSON.stringify(mockPrisma.operationalEvent.create.mock.calls)).not.toContain("LINK bitte");
+      expect(mockPrisma.webhookEvent.update).toHaveBeenLastCalledWith({
+        where: { id: "webhook_event_1" },
+        data: expect.objectContaining({ status: "PROCESSED" }),
+      });
+
+      mockPrisma.dmLog.updateMany.mockRejectedValueOnce(refused());
+      expect((await webhookRoute(signed(deletion))).status).toBe(200);
+    });
   });
 });

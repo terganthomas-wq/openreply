@@ -185,6 +185,8 @@ async function contactHistory(id: string) {
         id: true,
         commentId: true,
         commentText: true,
+        // B6: an unsent DM says so instead of showing an empty text.
+        textRemovedAt: true,
         status: true,
         createdAt: true,
         automationId: true,

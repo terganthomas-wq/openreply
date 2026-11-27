@@ -42,7 +42,55 @@ offer how far they got, with the sign-up their landing page reported and its
 confirmation in the chat where there are some. Below, one history, newest
 first: their comments, button taps and DMs with the DM log's status, every
 offer stage, every tag and their clicks on campaign links. It shows the latest 100 DM log entries and
-the latest 50 clicks. Entries of a deleted campaign say so.
+the latest 50 clicks. Entries of a deleted campaign say so, and a DM the person
+unsent says "Message unsent" instead of its text (below).
+
+## Unsent messages
+
+When someone unsends a DM, Meta reports it with a webhook and asks the app to
+delete what it stored of that message; the app review tests this. The webhook
+route does it in the same request and asks Instagram nothing
+(`lib/conversation/unsent.ts`):
+
+- The DM log entries of that DM (the answers to a DM keyword) lose its text and
+  get `textRemovedAt`. The DM logs, Recent Activity on the dashboard,
+  Diagnostics and the contact's history say "Message unsent". An answer that
+  still waits, for example for the end of an account pause after a Meta
+  request limit, does not go out: its entry is FAILED with "Not sent: the
+  person unsent the message".
+- Queued answers stop. The DM's job and its copies for an account pause are
+  removed from the queue in any state but active. A job the worker runs at
+  that moment loses its text in Redis, the worker sends nothing once it sees
+  the unsend before the send, and at its end it removes the text from its own
+  data and from the DM log entries it wrote.
+- The stored Meta notifications (`WebhookEvent`) of the last 30 days that hold
+  the message lose its content: text, attachments, what it replied to. Its id
+  and Meta's flags stay, so the messaging silence check still counts it, and
+  button taps and read receipts in the same notification stay as they are. A
+  notification older than 30 days keeps the content until the retention of
+  raw notifications deletes it; that retention (at most 30 days) has to be
+  live before the app is submitted to Meta.
+- For 7 days Redis keeps a marker, `own:unsent:<hash>` (a hash of the
+  message id, no text). An original that arrives after its deletion, for
+  example a delivery Meta repeats after an error, or one in the same
+  delivery as its deletion, is stored without its content, gets no answer and
+  does not update the contact.
+- Diagnostics shows one INFO event, "Unsent message: its stored text was
+  removed", with counts only: no text, no Instagram id. A deletion Meta
+  delivers again changes nothing and writes no second event.
+- A database or Redis that is briefly unreachable fails the webhook (500), so
+  Meta delivers it again; every step can run twice. Any other error writes the
+  ERROR event "Unsent message clean-up failed: <error class and code>", and the
+  webhook is answered 200, since a repeat would fail the same way.
+- Kept: the contact and its last interaction (neither holds message text). A
+  DM without text has no job with content (its job records the sender only),
+  and a button tap holds no text either. The account's own unsent messages
+  lose their content in the stored notifications as well.
+- The Inbox reads Instagram live, so the message is gone after its next read.
+  A copy of the list stored in the browser shows it at most until that read
+  ([Instagram reads](instagram-reads.md)): after an unsend, press **Refresh**.
+- While a release rolls out, the worker learns about the unsend only after
+  its update: an answer it sends in exactly those seconds can still go out.
 
 ## Deleting a contact (data deletion requests)
 

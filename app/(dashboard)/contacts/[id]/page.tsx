@@ -438,6 +438,16 @@ function ContactDetail({ contactId }: { contactId: string }) {
                           {event.text}
                         </p>
                       )}
+                    {/* B6: the person took the DM back; its text is gone. */}
+                    {(event.kind === "comment" || event.kind === "dm") &&
+                      event.unsent && (
+                        <p
+                          className="text-sm italic text-muted"
+                          title={t("Unsent by the person; its text was deleted")}
+                        >
+                          {t("Message unsent")}
+                        </p>
+                      )}
                     {event.kind === "click" && event.url && (
                       <p
                         className="truncate font-mono text-xs text-muted"

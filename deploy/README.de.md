@@ -915,6 +915,65 @@ kommt ihre Entwarnung nicht (sie würde sagen, dass wieder alles ankommt):
 Was sie gefunden hat, vor allem die Leute, denen du selbst schreiben
 solltest, steht dann in der Entwarnung nach der zweiten.
 
+## Zurückgezogene Nachrichten
+
+Zieht jemand eine DM zurück („Senden rückgängig machen“ in Instagram),
+meldet Meta das per Webhook. Meta verlangt dann, dass die App löscht, was sie
+von dieser Nachricht gespeichert hat, und die App-Prüfung testet das. Das
+Tool erledigt es noch in derselben Anfrage, ohne Anfrage an Instagram
+(`lib/conversation/unsent.ts`):
+
+- Im *DM-Protokoll* verliert der Eintrag der Antwort auf diese DM (die
+  Antwort auf ein DM-Keyword) ihren Text. Dort, im Verlauf des Kontakts,
+  unter „Letzte Aktivitäten“ im *Dashboard* und in der *Diagnose* steht dann
+  „Nachricht zurückgezogen“. Wartet die Antwort noch (etwa auf das Ende
+  einer Meta-Pause), geht sie nicht mehr raus: Der Eintrag steht auf
+  „Fehlgeschlagen“ mit „Not sent: the person unsent the message“.
+- Geplante Antworten stoppt es: Den Auftrag für diese DM und seine Kopien
+  für eine Meta-Pause nimmt es aus der Warteschlange. Arbeitet der Worker
+  den Auftrag gerade ab, löscht es den Text aus dessen Daten, und der Worker
+  schickt nichts mehr, wenn er die Rücknahme vor dem Senden bemerkt; am Ende
+  löscht er den Text auch aus seinen eigenen Daten und aus dem DM-Protokoll.
+- Die gespeicherten Meldungen von Meta (`WebhookEvent`) der letzten 30 Tage
+  mit dieser Nachricht verlieren deren Inhalt: Text, Anhänge und worauf sie
+  antwortete. Es bleiben die Kennung der Nachricht und Metas Merkmale, damit
+  *Nachrichten kommen nicht an* sie weiter mitzählt; Button-Tipps und
+  Lesebestätigungen in derselben Meldung bleiben, wie sie sind. Ältere
+  Meldungen behalten den Inhalt, bis das Löschen roher Meldungen nach
+  höchstens 30 Tagen (Teil E) läuft. Das muss vor dem Einreichen bei Meta
+  laufen.
+- 7 Tage lang merkt sich das Tool die Rücknahme in Redis
+  (`own:unsent:<Prüfwert>`, nur ein Prüfwert der Kennung, kein Text). Kommt
+  die ursprüngliche Nachricht erst danach an, etwa weil Meta sie nach einem
+  Fehler noch einmal schickt, speichert das Tool sie ohne Inhalt, beantwortet
+  sie nicht und trägt sie nicht als DM des Kontakts ein. Ebenso, wenn
+  Nachricht und Rücknahme in derselben Meldung kommen.
+- In der *Diagnose* steht einmal „Unsent message: its stored text was
+  removed“, mit Zahlen, ohne Text und ohne Instagram-ID. Schickt Meta die
+  Meldung noch einmal, ändert sich nichts, und es kommt kein zweiter
+  Eintrag.
+- Sind Datenbank oder Redis gerade nicht erreichbar, antwortet das Tool
+  Meta mit einem Fehler, und Meta schickt die Meldung später noch einmal.
+  Bei jedem anderen Fehler steht in der *Diagnose* „Unsent message clean-up
+  failed: …“ mit Fehlerart und Code; die Meldung gilt dann als erledigt, weil
+  sie bei jedem neuen Versuch genauso scheitern würde. Was bis dahin
+  gelöscht war, bleibt gelöscht.
+- Der Kontakt bleibt, ebenso die Zeit seiner letzten DM: Beides enthält
+  keinen Nachrichtentext. Eine zurückgezogene DM ohne Text (ein Foto, das
+  Herz) hat keinen Auftrag mit Inhalt; ein Button-Tipp enthält ohnehin
+  keinen Text.
+- Ziehst du selbst eine Nachricht zurück, verliert sie in den gespeicherten
+  Meldungen ebenso ihren Inhalt.
+- Das *Postfach* liest Instagram direkt: Nach dem nächsten Abruf fehlt die
+  Nachricht dort. Eine im Browser gespeicherte Kopie der Liste zeigt sie
+  höchstens bis zu diesem Abruf (siehe *Postfach*). Nach dem Zurückziehen
+  deshalb im Postfach *Aktualisieren* drücken.
+- Beim Ausrollen: Bis „Worker now at …“ kennt der laufende Worker die
+  Rücknahme nicht. Eine Antwort, die er genau in diesen Sekunden schickt,
+  kann dann noch rausgehen.
+- Testen: Vom Testkonto eine DM ohne Stichwort schicken, eine Minute warten
+  und sie zurückziehen. In der *Diagnose* erscheint das Ereignis.
+
 ## Zugangsdaten
 
 Nie in dieses Repository. Alle Werte stehen in einem Ordner außerhalb des Repos:

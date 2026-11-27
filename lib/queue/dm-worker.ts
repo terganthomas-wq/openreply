@@ -65,6 +65,12 @@ import {
   runConnectionCatchUp,
 } from "@/lib/instagram/connection-catch-up";
 import { classifyConnectionError } from "@/lib/instagram/connection-check";
+import {
+  errorClassAndCode,
+  isMarkedUnsent,
+  messageJobId,
+  scrubUnsentDmLogs,
+} from "@/lib/conversation/unsent";
 import { lostTapAnswered } from "@/lib/instagram/lost-tap-records";
 import { LOST_TAP_SPACING_MS } from "@/lib/instagram/lost-tap-state";
 import { runLostTapSearch } from "@/lib/instagram/lost-tap-search";
@@ -1991,7 +1997,8 @@ async function findConversationContact(
  * fallback is no tap, and a follow re-check repeats a tap recorded already.
  * Nothing is answered and Meta is not called. Best effort, like
  * recordMessageSender: a failure is logged, and the job still ends without
- * an answer.
+ * an answer. A tap holds no text: it writes only the contact and its time,
+ * so an unsent message (B6) leaves nothing here to remove.
  */
 async function recordUnansweredTap(job: Job<ProcessPostbackJob>): Promise<void> {
   if (job.data.fallback || job.data.followRecheck) return;
@@ -2863,6 +2870,10 @@ function messageTime(job: Job<ProcessMessageJob> | Job<ProcessDmSenderJob>): num
  * A closed window and "capped" log the reply FAILED: the caller moves on to
  * the next campaign after the first and fails the job after the second, as
  * after a refused send.
+ *
+ * "unsent": the person unsent the DM meanwhile (B6). Nothing waits and
+ * nothing is logged: the caller ends the job, whose `finally` removes the
+ * DM's text (processMessage).
  */
 async function holdMessageForPause({
   job,
@@ -2878,12 +2889,14 @@ async function holdMessageForPause({
   resumeAt: number;
   /** What Instagram answered, if it was asked. */
   error?: unknown;
-}): Promise<ConversationHold> {
+}): Promise<ConversationHold | "unsent"> {
   const { instagramAccountId, messageId } = job.data;
+  // A copy would carry the text of a DM the person took back.
+  if (await isMarkedUnsent(messageId)) return "unsent";
   const outcome = await holdConversation({
     name: MESSAGE_JOB_NAME,
     data: { ...job.data, receivedAt: messageTime(job) },
-    baseJobId: `message_${instagramAccountId}_${Buffer.from(messageId).toString("base64url")}`,
+    baseJobId: messageJobId(instagramAccountId, messageId),
     instagramAccountId,
     resumeAt,
     windowFrom: latestTime(contact?.lastInteractionAt, messageTime(job)),
@@ -2944,6 +2957,62 @@ async function settleUnansweredDm(
 }
 
 /**
+ * B6: the person unsent this DM (lib/conversation/unsent.ts). Its text goes
+ * from the job's own data, which the queue keeps after the job, and from the
+ * DM log rows this job may have written while the webhook route removed the
+ * others. Best effort: what fails is logged without detail.
+ */
+async function scrubUnsentMessage(job: Job<ProcessMessageJob>): Promise<void> {
+  const { instagramAccountId, accountConnectionId, messageId, senderId } = job.data;
+  if (job.data.messageText) {
+    try {
+      await job.updateData({ ...job.data, messageText: "" });
+    } catch (error) {
+      console.error(
+        "[DM Worker] Could not remove an unsent DM's text from its job:",
+        errorClassAndCode(error)
+      );
+    }
+  }
+  try {
+    await scrubUnsentDmLogs({
+      scope: accountConnectionId
+        ? { instagramAccountId: accountConnectionId }
+        : { instagramAccount: { instagramId: instagramAccountId } },
+      senderId,
+      mid: messageId,
+      now: new Date(),
+    });
+  } catch (error) {
+    console.error(
+      "[DM Worker] Could not remove an unsent DM's text from the DM log:",
+      errorClassAndCode(error)
+    );
+  }
+}
+
+/**
+ * Reply to an inbound DM whose text matches a campaign's keywords
+ * (answerMessage), unless the person unsent it (B6). A DM unsent before the
+ * job runs is not answered and its sender is not recorded: the webhook route
+ * set the unsent marker, and the job ends at once. One unsent while the job
+ * runs stops it before a reply is reserved, claimed or queued for a pause.
+ * Either way the job's text and its DM log rows are scrubbed at the end.
+ */
+async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
+  if (await isMarkedUnsent(job.data.messageId)) {
+    console.log(`[DM Worker] DM ${job.id} was unsent: not answered`);
+    await scrubUnsentMessage(job);
+    return;
+  }
+  try {
+    await answerMessage(job);
+  } finally {
+    if (await isMarkedUnsent(job.data.messageId)) await scrubUnsentMessage(job);
+  }
+}
+
+/**
  * Reply to an inbound DM whose text matches a campaign's keywords.
  *
  * The user has messaged us, so the conversation is already open: this path
@@ -2951,7 +3020,7 @@ async function settleUnansweredDm(
  * comments) and delivers the reveal directly, honouring the follow gate.
  * Dedup is per inbound message id, so each message triggers at most one reply.
  */
-async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
+async function answerMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
 
   const automations = await prisma.automation.findMany({
@@ -3093,7 +3162,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         row: { ...logBase, commenterName: contactName },
         resumeAt: pausedUntil,
       });
-      if (outcome === "held") return;
+      if (outcome === "held" || outcome === "unsent") return;
       if (outcome === "window-closed") continue;
       throw new AccountPausedError(pauseGaveUpMessage(pausedUntil), pausedUntil);
     }
@@ -3157,7 +3226,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
           resumeAt: pause.resumeAt,
           error,
         });
-        if (outcome === "held") return;
+        if (outcome === "held" || outcome === "unsent") return;
         if (outcome === "window-closed") continue;
         throw error;
       }
@@ -3165,6 +3234,14 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         accessToken.provider === "ZERNIO"
           ? follows === false
           : follows !== true;
+    }
+
+    // B6: the person may have unsent the DM while Instagram was asked about
+    // them. Then nothing is reserved, claimed or sent, for this campaign or
+    // any after it.
+    if (await isMarkedUnsent(messageId)) {
+      console.log(`[DM Worker] DM ${job.id} was unsent: not answered`);
+      return;
     }
 
     const usage = await reserveWorkspaceDMSend(automation.workspaceId);
@@ -3309,7 +3386,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
             resumeAt: pause.resumeAt,
             error,
           });
-          if (outcome === "held") return;
+          if (outcome === "held" || outcome === "unsent") return;
           if (outcome === "window-closed") continue;
           throw error;
         }
@@ -3407,9 +3484,12 @@ async function recordMessageSender(
  * 24-hour messaging window, so its sender is recorded with its time exactly
  * as for a DM with text. That is what a read fallback, a follow-up or an
  * offer reads the window from. No campaign is read, no keyword matched, and
- * Meta is not called.
+ * Meta is not called. The job carries ids only, no content, so an unsend
+ * (B6) leaves nothing in it to remove; one unsent before the job runs
+ * records nothing, as a DM with text does not (processMessage).
  */
 async function processDmSender(job: Job<ProcessDmSenderJob>): Promise<void> {
+  if (await isMarkedUnsent(job.data.messageId)) return;
   await recordMessageSender(job, undefined);
 }
 

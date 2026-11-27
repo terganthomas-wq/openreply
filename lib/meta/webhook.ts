@@ -95,6 +95,12 @@ interface WebhookMessagingItem {
     is_deleted?: boolean;
     is_unsupported?: boolean;
     attachments?: Array<{ type?: string }>;
+    /**
+     * Set by this app, never by Meta (B6, lib/conversation/unsent.ts): the
+     * person unsent this message, and its content was removed from the
+     * stored copy. Nothing answers it or records its sender any more.
+     */
+    redacted?: boolean;
   };
 }
 
@@ -222,7 +228,8 @@ export function parsePostbackEvents(
  * the worker never sees them — an echo would otherwise let an autoreply
  * containing its own keyword trigger itself. A DM a person sent without
  * text still opens the messaging window: parseMessageSenderEvents reports
- * those.
+ * those. A message the person unsent before this delivery was handled is
+ * stored without its content (B6, `redacted`) and dropped as well.
  */
 export function parseMessageEvents(
   payload: WebhookPayload
@@ -235,7 +242,12 @@ export function parseMessageEvents(
     for (const messaging of entry.messaging ?? []) {
       const message = messaging.message;
       if (!message) continue;
-      if (message.is_echo || message.is_deleted || message.is_unsupported) {
+      if (
+        message.is_echo ||
+        message.is_deleted ||
+        message.is_unsupported ||
+        message.redacted
+      ) {
         continue;
       }
 
@@ -268,7 +280,8 @@ export function parseMessageEvents(
  * every DM they open Instagram's 24-hour messaging window, so the worker
  * records their sender's time (a job of its own, without keyword matching).
  * Echoes, deletions (an unsent message) and anything the account sent
- * itself are dropped, as there.
+ * itself are dropped, as there. So is a message the person unsent before
+ * this delivery was handled (B6: stored without its content, `redacted`).
  */
 export function parseMessageSenderEvents(
   payload: WebhookPayload
@@ -280,7 +293,9 @@ export function parseMessageSenderEvents(
   for (const entry of payload.entry ?? []) {
     for (const messaging of entry.messaging ?? []) {
       const message = messaging.message;
-      if (!message || message.is_echo || message.is_deleted) continue;
+      if (!message || message.is_echo || message.is_deleted || message.redacted) {
+        continue;
+      }
 
       const messageId = message.mid;
       const senderId = messaging.sender?.id;
@@ -292,6 +307,56 @@ export function parseMessageSenderEvents(
       if (message.text?.trim() && !message.is_unsupported) continue;
 
       events.push({ instagramAccountId: accountId, messageId, senderId });
+    }
+  }
+
+  return events;
+}
+
+/** A DM its sender unsent, as Meta reports it (parseUnsentMessages). */
+export interface WebhookUnsentMessage {
+  /** The connected account's Instagram business id (the entry's id). */
+  instagramAccountId: string;
+  /**
+   * Who sent the message and unsent it: a person's IGSID, or the account's
+   * own id for a message the account sent. Empty when Meta left it out.
+   */
+  senderId: string;
+  mid: string;
+}
+
+/**
+ * B6: the messages unsent in this payload, whoever sent them. Meta reports
+ * an unsent DM as a message item that carries `is_deleted: true` and its
+ * mid, in `messaging`, or in `standby` while another app receives the
+ * conversation. lib/conversation/unsent.ts removes what the app stored of
+ * each. One event per account and message, also when Meta repeats it.
+ */
+export function parseUnsentMessages(payload: WebhookPayload): WebhookUnsentMessage[] {
+  const events: WebhookUnsentMessage[] = [];
+
+  if (payload?.object !== "instagram" || !Array.isArray(payload.entry)) return events;
+
+  const seen = new Set<string>();
+  for (const entry of payload.entry) {
+    if (typeof entry?.id !== "string" || !entry.id) continue;
+    const items = [
+      ...(Array.isArray(entry.messaging) ? entry.messaging : []),
+      ...(Array.isArray(entry.standby) ? entry.standby : []),
+    ];
+    for (const item of items) {
+      const message = item?.message;
+      if (message?.is_deleted !== true) continue;
+      const mid = message.mid;
+      if (typeof mid !== "string" || !mid) continue;
+      const key = `${entry.id}\u0000${mid}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      events.push({
+        instagramAccountId: entry.id,
+        senderId: typeof item.sender?.id === "string" ? item.sender.id : "",
+        mid,
+      });
     }
   }
 

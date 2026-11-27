@@ -27,6 +27,8 @@ export interface HistoryMessage {
   createdAt: Time;
   automationId: string | null;
   automation: { name: string } | null;
+  /** B6: the person unsent the DM, and its text was removed then. */
+  textRemovedAt?: Time | null;
 }
 
 /** A ContactOffer row of the contact, with its offer and campaign. */
@@ -92,8 +94,10 @@ export type ContactTimelineEvent =
       key: string;
       at: string;
       status: string;
-      /** The comment or DM as written; null for a tap. */
+      /** The comment or DM as written; null for a tap and for an unsent DM. */
       text: string | null;
+      /** B6: the person unsent this DM, and its text was deleted. */
+      unsent: boolean;
     } & CampaignFields)
   | ({
       kind: "offer";
@@ -204,13 +208,16 @@ export function buildContactTimeline({
 
   for (const row of messages) {
     const kind = messageKind(row.commentId);
+    const unsent = Boolean(row.textRemovedAt);
     add(entries, row.createdAt, FLOW_RANK[kind], (at) => ({
       kind,
       key: `message:${row.id}`,
       at,
       status: row.status,
-      // A tap's row holds a placeholder, not the person's words.
-      text: kind === "tap" ? null : row.commentText || null,
+      // A tap's row holds a placeholder, not the person's words; an unsent
+      // DM's row holds nothing any more.
+      text: kind === "tap" || unsent ? null : row.commentText || null,
+      unsent,
       ...campaignFields(row.automationId, row.automation),
     }));
   }

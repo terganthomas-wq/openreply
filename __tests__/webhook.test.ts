@@ -509,6 +509,16 @@ describe("parseMessageSenderEvents", () => {
     ).toEqual(["mid_a", "mid_b"]);
   });
 
+  // B6: an original that arrived after its deletion is stored without its
+  // content (lib/conversation/unsent.ts): nothing answers it or records it.
+  it("ignores a message whose content was removed because it was unsent", () => {
+    const payload = messagingPayload([fromPerson({ mid: "mid_abc", redacted: true })]);
+
+    expect(parseMessageSenderEvents(payload)).toEqual([]);
+    expect(parseMessageEvents(payload)).toEqual([]);
+    expect(inboundMessagingAccountIds(payload)).toEqual(["ig_456"]);
+  });
+
   it("leaves a DM with text to parseMessageEvents", () => {
     const payload = messagingPayload([
       fromPerson({ mid: "mid_abc", text: "ja", attachments: [{ type: "image" }] }),
