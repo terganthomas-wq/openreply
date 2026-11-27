@@ -109,8 +109,9 @@ describe("the banner above every page", () => {
     expect(html).toContain(
       `${PRODUCT_NAME} sendet gerade keine DMs: keine DMs zu Kommentaren, keine Antworten auf Button-Klicks, keine öffentlichen Antworten.`
     );
-    expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
-    expect(RECONNECT_URL).toBe("/api/instagram/connect");
+    expect(html).toMatch(/<a href="\/settings\?connect=1"[^>]*>Neu verbinden<\/a>/);
+    // B3: every "Neu verbinden" opens the checklist in Settings first.
+    expect(RECONNECT_URL).toBe("/settings?connect=1");
   });
 
   it("asks a member to have an owner or admin reconnect, without the button", () => {
@@ -120,6 +121,7 @@ describe("the banner above every page", () => {
     expect(html).toContain(
       "Bitte den Inhaber oder einen Admin deines Workspaces, Instagram neu zu verbinden."
     );
+    expect(html).not.toContain("/settings?connect=1");
     expect(html).not.toContain("/api/instagram/connect");
   });
 
@@ -169,7 +171,7 @@ describe("the account on the settings page", () => {
     expect(html).toContain(
       `So behebst du es: Tippe auf „Neu verbinden“, melde dich bei Meta an, wähle dein Instagram-Konto und erlaube alle Berechtigungen. Danach holt ${PRODUCT_NAME} die Kommentare aus der Zwischenzeit nach.`
     );
-    expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
+    expect(html).toMatch(/<a href="\/settings\?connect=1"[^>]*>Neu verbinden<\/a>/);
     expect(html).not.toContain(">Verbunden<");
   });
 
@@ -178,6 +180,7 @@ describe("the account on the settings page", () => {
       createElement(ConnectionIncidentNotice, { incident: INCIDENT, canManage: false })
     );
     expect(html).toContain("Bitte den Inhaber oder einen Admin deines Workspaces, Instagram neu zu verbinden.");
+    expect(html).not.toContain("/settings?connect=1");
     expect(html).not.toContain("/api/instagram/connect");
     expect(html).not.toContain("So behebst du es");
   });

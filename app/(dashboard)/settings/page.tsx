@@ -3,19 +3,17 @@
 import LanguageSwitcher from "@/components/language-switcher";
 import { useI18n } from "@/lib/i18n/provider";
 import { Suspense, useEffect, useState } from "react";
-import type { AccountOption } from "@/components/account-select";
 import { InstagramConnectNotice } from "@/components/instagram-connect-notice";
-import FacebookPageLine from "@/components/facebook-page-line";
-import { ConnectionIncidentNotice } from "@/components/connection-incident";
-import { MessagingSilenceNotice } from "@/components/messaging-silence";
-import { PRODUCT_NAME } from "@/lib/brand";
-import { connectionIncidentOf } from "@/lib/instagram/connection-incident";
-import { messagingSilenceOf } from "@/lib/instagram/messaging-silence-incident";
+import InstagramConnectionSection, {
+  type ConnectionAccount,
+} from "@/components/instagram-connection-section";
 
 interface SettingsData {
   workspace: {
     name: string;
     dmsSentThisPeriod: number;
+    // B2: the app review's demo workspace.
+    reviewDemo?: boolean;
   };
   instagramAccount: {
     id: string;
@@ -24,23 +22,8 @@ interface SettingsData {
     tokenExpiresAt: string | null;
     webhookSubscribed: boolean;
   } | null;
-  instagramAccounts: Array<
-    AccountOption & {
-      provider?: "META" | "ZERNIO";
-      tokenExpiresAt: string | null;
-      webhookSubscribed: boolean;
-      // A1: set while the worker's check finds the connection lost.
-      connectionLostAt?: string | null;
-      connectionLostReason?: string | null;
-      // A2: set while button taps, DMs and read receipts do not arrive.
-      messagingSilentSince?: string | null;
-      // B4: the account's Facebook Page (Unified login accounts).
-      metaLogin?: "INSTAGRAM" | "UNIFIED";
-      facebookPageId?: string | null;
-      facebookPageName?: string | null;
-      facebookPageStatus?: string | null;
-    }
-  >;
+  // The Instagram block's accounts (components/instagram-connection-section.tsx).
+  instagramAccounts: ConnectionAccount[];
 }
 
 interface WorkspaceMembersData {
@@ -67,7 +50,7 @@ interface WorkspaceMembersData {
 }
 
 export default function SettingsPage() {
-  const { t, label, locale } = useI18n();
+  const { t, label } = useI18n();
   const [data, setData] = useState<SettingsData | null>(null);
   const [membersData, setMembersData] = useState<WorkspaceMembersData | null>(
     null
@@ -94,22 +77,6 @@ export default function SettingsPage() {
     const res = await fetch("/api/workspace/members");
     const payload = await res.json();
     if (payload.success) setMembersData(payload.data);
-  }
-
-  async function disconnectInstagram(instagramAccountId: string) {
-    // Disconnecting deletes the account's row and with it its contacts (R18):
-    // after a reconnect everyone can get every offer again.
-    if (!confirm(t("Disconnect Instagram? Campaigns for this account will stop sending DMs. Contacts, tags and offer history of this account are deleted too."))) {
-      return;
-    }
-
-    setBusy(`disconnect:${instagramAccountId}`);
-    await fetch("/api/instagram/disconnect", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instagramAccountId }),
-    });
-    window.location.reload();
   }
 
   async function inviteMember(event: React.FormEvent) {
@@ -155,8 +122,7 @@ export default function SettingsPage() {
   const canManageMembers =
     membersData?.currentUserRole === "OWNER" ||
     membersData?.currentUserRole === "ADMIN";
-  const connectionLost = accounts.some((account) => connectionIncidentOf(account));
-  const messagesMissing = accounts.some((account) => messagingSilenceOf(account));
+  const demo = data?.workspace.reviewDemo === true || membersData?.demo === true;
 
   return (
     <div className="max-w-2xl mx-auto space-y-8">
@@ -164,7 +130,7 @@ export default function SettingsPage() {
           Needs a Suspense boundary: useSearchParams in a prerendered client
           page fails the production build without one. */}
       <Suspense fallback={null}>
-        <InstagramConnectNotice />
+        <InstagramConnectNotice accounts={accounts} canManage={canManageMembers} demo={demo} />
       </Suspense>
 
       <section className="panel rounded p-4 sm:p-6 space-y-3">
@@ -173,121 +139,11 @@ export default function SettingsPage() {
         <p className="text-sm text-muted">{t("Saved in this browser. Campaign messages stay unchanged.")}</p>
       </section>
 
-      <section className="panel rounded p-4 sm:p-6">
-        <h2 className="text-base font-semibold mb-6">{t("Instagram Connection")}</h2>
-
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
-            <div>
-              <p className="text-sm font-medium text-foreground">{t("Status")}</p>
-              <p className="text-xs text-muted mt-0.5">
-                {t("Comment webhooks and private replies depend on this connection.")}
-              </p>
-            </div>
-            <span
-              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium ${
-                connectionLost || messagesMissing
-                  ? "bg-error/10 text-error"
-                  : accounts.length > 0
-                    ? "bg-success/10 text-success"
-                    : "bg-warning/10 text-warning"
-              }`}
-            >
-              {connectionLost
-                ? t("Connection lost")
-                : messagesMissing
-                  ? t("Messages not arriving")
-                  : accounts.length > 0
-                    ? t("Connected")
-                    : t("Not connected")}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
-            <div>
-              <p className="text-sm font-medium text-foreground">{t("Accounts")}</p>
-              <p className="text-xs text-muted mt-0.5">
-                {t(accounts.length === 1 ? "{count} connected Instagram profile" : "{count} connected Instagram profiles", { count: accounts.length })}
-              </p>
-            </div>
-            <span className="text-sm text-muted">
-              {accounts.length > 0 ? t("{count} connected", { count: accounts.length }) : t("None")}
-            </span>
-          </div>
-
-          <div className="space-y-3 py-3">
-            {accounts.length === 0 && (
-              <p className="text-sm text-muted">
-                {t("Connect an Instagram professional account to launch campaigns.")}
-              </p>
-            )}
-            {accounts.map((account) => {
-              const incident = connectionIncidentOf(account);
-              // Null while the connection is lost: that notice covers it.
-              const silence = messagingSilenceOf(account);
-              return (
-              <div
-                key={account.id}
-                className="flex flex-col gap-3 rounded border border-border bg-surface/70 p-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <p className="break-words text-sm font-semibold text-foreground">
-                    @{account.username}
-                  </p>
-                  {incident ? (
-                    // Not "Connected … Webhook ready": the worker's check
-                    // finds the connection lost (A1).
-                    <ConnectionIncidentNotice
-                      incident={incident}
-                      canManage={canManageMembers}
-                    />
-                  ) : silence ? (
-                    // Nor while button taps, DMs and read receipts do not
-                    // arrive (A2).
-                    <MessagingSilenceNotice
-                      silence={silence}
-                      canManage={canManageMembers}
-                    />
-                  ) : (
-                  <p className="mt-1 text-xs text-muted">
-                    {account.provider === "ZERNIO" ? t("Connected via Zernio") : <>{t("Token expires")}{" "}
-                    {account.tokenExpiresAt
-                      ? new Date(account.tokenExpiresAt).toLocaleDateString(locale)
-                      : t("not available")}</>}{" "}
-                    · {account.webhookSubscribed ? t("Webhook ready") : t("Webhook pending")}
-                  </p>
-                  )}
-                  <FacebookPageLine account={account} />
-                </div>
-                <button
-                  onClick={() => disconnectInstagram(account.id)}
-                  disabled={busy === `disconnect:${account.id}`}
-                  className="inline-flex shrink-0 items-center justify-center rounded border border-error/20 px-4 py-2 text-sm font-medium text-error transition-all hover:border-error/40 hover:bg-error/10 disabled:opacity-50"
-                >
-                  {busy === `disconnect:${account.id}`
-                    ? t("Disconnecting...")
-                    : t("Disconnect")}
-                </button>
-              </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="mt-6 pt-4 border-t border-border space-y-2">
-          <div className="flex gap-3">
-            <a
-              href="/api/instagram/connect"
-              className="px-4 py-2 rounded text-sm font-medium transition-colors bg-accent text-white hover:bg-accent-hover"
-            >
-              {t("Connect using your own Meta app")}
-            </a>
-          </div>
-          <p className="text-sm text-muted">
-            {t("In the Meta window, choose your Instagram account and, if it is linked to a Facebook Page, that Page too. Without the Page, Instagram stops passing button taps and DMs on to {product}.", { product: PRODUCT_NAME })}
-          </p>
-        </div>
-      </section>
+      {/* B3: the Instagram block, with the checklist before Meta's dialog.
+          It reads ?connect=1, so it needs a Suspense boundary too. */}
+      <Suspense fallback={null}>
+        <InstagramConnectionSection accounts={accounts} canManage={canManageMembers} />
+      </Suspense>
 
       <section className="panel rounded p-4 sm:p-6">
         <h2 className="text-base font-semibold mb-6">{t("Team")}</h2>

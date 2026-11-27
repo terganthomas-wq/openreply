@@ -15,6 +15,7 @@
 
 import type { Locale } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
+import { CONNECT_START_URL } from "@/lib/instagram/connect-flow";
 import { useEffect, useState } from "react";
 import AccountSelect from "@/components/account-select";
 import StatCard from "@/components/stat-card";
@@ -103,7 +104,7 @@ export default function OverviewPage() {
         <p className="text-sm text-error">{error === "Failed to load overview" ? t("Failed to load overview") : error}</p>
         {error.includes("connect") && (
           <a
-            href="/api/instagram/connect"
+            href={CONNECT_START_URL}
             className="mt-4 inline-block text-sm text-accent hover:underline"
           >
             {t("Connect Instagram")}
@@ -184,7 +185,7 @@ export default function OverviewPage() {
             {t("Reconnect your account to grant it — likes and comments are shown in the meantime.")}
           </p>
           <a
-            href="/api/instagram/connect"
+            href={CONNECT_START_URL}
             className="mt-3 inline-block text-sm text-accent hover:underline"
           >
             {t("Reconnect Instagram")}

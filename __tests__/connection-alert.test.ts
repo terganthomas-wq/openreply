@@ -324,7 +324,7 @@ describe("the e-mail through Resend", () => {
       "- Die App wurde in Instagram unter „Apps und Websites“ entfernt.",
       "- Das Passwort oder die Sicherheitseinstellungen wurden geändert.",
       `1. Öffne die Einstellungen von ${PRODUCT_NAME}: https://dm.example.test/settings`,
-      "2. Tippe auf „Neu verbinden“ oder „Mit eigener Meta-App verbinden“ und melde dich bei Meta an.",
+      "2. Tippe auf „Neu verbinden“, dann auf „Weiter zu Meta“, und melde dich bei Meta an.",
       "3. Wähle dein Instagram-Konto und, falls es mit einer Facebook-Seite verknüpft ist, auch diese Seite. Erlaube alle Berechtigungen.",
       `Danach holt ${PRODUCT_NAME} die Kommentare aus der Zwischenzeit von selbst nach.`,
     ]) {
@@ -365,6 +365,8 @@ describe("the e-mail through Resend", () => {
       `Since 25 November 2026, 16:45 UTC, ${PRODUCT_NAME} can no longer reach your Instagram account @thomas.tergan.`
     );
     expect(english.text).toContain(`1. Open ${PRODUCT_NAME}'s settings: https://dm.example.test/settings`);
+    // B3: "Reconnect" opens the checklist; "Continue to Meta" starts the login.
+    expect(english.text).toContain("2. Tap “Reconnect”, then “Continue to Meta”, and log in with Meta.");
     expect(english.text).toContain(`Afterwards ${PRODUCT_NAME} catches up on the comments of the meantime by itself.`);
 
     const zh = buildConnectionAlertEmail({

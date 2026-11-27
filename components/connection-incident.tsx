@@ -3,9 +3,10 @@
 /**
  * A lost Instagram connection (A1) on the dashboard: the banner above every
  * page and the account's notice on the settings page, each with "Neu
- * verbinden" (the same Meta login as "Mit eigener Meta-App verbinden"). Only
- * owners and admins can reconnect; a member is asked to have one of them do
- * it, and gets no button that would only be refused.
+ * verbinden", which opens the checklist in Settings like "Instagram
+ * verbinden" (lib/instagram/connect-flow.ts). Only owners and admins can
+ * reconnect; a member is asked to have one of them do it, and gets no button
+ * that would only be refused.
  */
 
 import { useSyncExternalStore } from "react";

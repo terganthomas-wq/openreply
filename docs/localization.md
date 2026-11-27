@@ -46,7 +46,10 @@ English.
 
 Public marketing, template playbooks, legal pages, authentication emails, and
 raw API/provider error details remain in English. Those are outside this
-interface translation's scope.
+interface translation's scope. The Instagram connect is the exception: its
+outcome and every failure are plain sentences in the interface language
+(`?instagram=…&code=…`, [Instagram connect](instagram-connect.md)), and Meta's
+raw text goes only to Diagnostics.
 
 ## Adding or changing copy
 

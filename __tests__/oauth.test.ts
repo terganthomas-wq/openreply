@@ -67,15 +67,28 @@ describe("OAuth state and token encryption", () => {
     ).toBeNull();
   });
 
-  it("rejects an expired timestamp", () => {
+  // B3: 30 minutes, so a reviewer who reads Meta's permissions does not
+  // come back to "expired".
+  it("rejects a timestamp older than 30 minutes", () => {
     expect(
       verifyOAuthState(
         signedState({
           workspaceId: "workspace_123",
-          ts: Date.now() - 11 * 60 * 1000,
+          ts: Date.now() - 31 * 60 * 1000,
         })
       )
     ).toBeNull();
+  });
+
+  it("accepts a state 29 minutes old", () => {
+    expect(
+      verifyOAuthState(
+        signedState({
+          workspaceId: "workspace_123",
+          ts: Date.now() - 29 * 60 * 1000,
+        })
+      )
+    ).toEqual(expect.objectContaining({ workspaceId: "workspace_123" }));
   });
 
   it("rejects a state whose workspaceId is not a string", () => {

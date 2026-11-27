@@ -12,6 +12,7 @@
  */
 
 import type { MessageKey } from "@/lib/i18n";
+import { CONNECT_START_URL } from "@/lib/instagram/connect-flow";
 
 /**
  * Why a connection counts as lost:
@@ -110,7 +111,9 @@ export function formatIncidentTime(iso: string, locale: string): string {
 }
 
 /**
- * "Neu verbinden": the same Meta login as "Connect using your own Meta app".
+ * "Neu verbinden" (the A1 and A2 banners and notices, the Kommentare page):
+ * Settings with the checklist open, like "Instagram verbinden"
+ * (lib/instagram/connect-flow.ts); its "Weiter zu Meta" starts Meta's login.
  * The callback updates the existing account and ends the incident.
  */
-export const RECONNECT_URL = "/api/instagram/connect";
+export const RECONNECT_URL = CONNECT_START_URL;

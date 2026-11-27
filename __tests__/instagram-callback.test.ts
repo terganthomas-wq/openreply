@@ -113,6 +113,15 @@ function pageEvents() {
     .map(([args]) => args.data)
     .filter((data) => data.payload?.kind === "facebook-page");
 }
+// B3: where the callback sends the browser, as path and query.
+function landing(response: Response) {
+  const url = new URL(response.headers.get("location")!);
+  return { at: `${url.origin}${url.pathname}`, query: Object.fromEntries(url.searchParams) };
+}
+const SETTINGS = "https://app.test/settings";
+function connected(accounts: string, extra: Record<string, string> = {}) {
+  return { at: SETTINGS, query: { instagram: "connected", accounts, ...extra } };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,8 +141,17 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("NEXTAUTH_URL", "https://app.test");
   mockPrisma.workspaceMember.findFirst.mockResolvedValue({ role: "OWNER" });
+  // clearAllMocks keeps implementations: a test's refusal must not leak.
+  vi.mocked(canConnectInstagramAccount).mockImplementation(async () => ({
+    allowed: true,
+    reason: null,
+  }));
+  mockPrisma.instagramAccount.updateMany.mockReset();
   mockPrisma.instagramAccount.findUnique.mockResolvedValue(null);
-  mockPrisma.instagramAccount.create.mockResolvedValue({ id: "created_row" });
+  // A created row's id, as create returns it: "row_<instagram id>".
+  mockPrisma.instagramAccount.create.mockImplementation(
+    async ({ data }: { data: { instagramId: string } }) => ({ id: `row_${data.instagramId}` })
+  );
   mockPrisma.operationalEvent.create.mockResolvedValue({});
   mockQueueAdd.mockResolvedValue({ id: "job" });
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -153,9 +171,7 @@ describe("Instagram OAuth callback", () => {
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toBe(
-      "https://app.test/dashboard?connected=true"
-    );
+    expect(landing(response)).toEqual(connected("row_ig1"));
     expect(urls()).toHaveLength(3);
     expect(urls()[0]).toMatch(/^https:\/\/graph\.instagram\.com\/v[\d.]+\/access_token\?/);
     expect(urls()[1]).toMatch(/^https:\/\/graph\.instagram\.com\/v[\d.]+\/me\?/);
@@ -186,9 +202,8 @@ describe("Instagram OAuth callback", () => {
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toBe(
-      "https://app.test/dashboard?connected=true"
-    );
+    // Both rows, by their ids only; this token lists no permissions.
+    expect(landing(response)).toEqual(connected("row_ig1,row_ig2"));
     expect(urls().every((url) => url.startsWith("https://graph.facebook.com/"))).toBe(true);
     expect(paths()).toEqual([
       "/debug_token",
@@ -251,9 +266,7 @@ describe("Instagram OAuth callback", () => {
 
       const response = await callback();
 
-      expect(response.headers.get("location")).toBe(
-        "https://app.test/dashboard?connected=true"
-      );
+      expect(landing(response)).toEqual(connected("row"));
       // First the new token, then the incident, on the same row.
       expect(mockPrisma.instagramAccount.updateMany).toHaveBeenCalledTimes(2);
       expect(mockPrisma.instagramAccount.updateMany).toHaveBeenNthCalledWith(2, {
@@ -313,9 +326,7 @@ describe("Instagram OAuth callback", () => {
 
       const response = await callback();
 
-      expect(response.headers.get("location")).toBe(
-        "https://app.test/dashboard?connected=true"
-      );
+      expect(landing(response)).toEqual(connected("row"));
       // The worker's next sweep asks for it again.
       expect(error).toHaveBeenCalledWith(
         "[Connection check] Could not queue the catch-up:",
@@ -333,9 +344,7 @@ describe("Instagram OAuth callback", () => {
 
       const response = await callback();
 
-      expect(response.headers.get("location")).toBe(
-        "https://app.test/dashboard?connected=true"
-      );
+      expect(landing(response)).toEqual(connected("row"));
       expect(error).toHaveBeenCalledWith(
         "[Instagram Callback] Could not end the connection incident:",
         "Connection terminated unexpectedly"
@@ -388,17 +397,29 @@ describe("Instagram OAuth callback", () => {
     expect(pageEvents()).toEqual([]);
   });
 
-  it("explains a Unified login that granted no Instagram account", async () => {
+  it("explains a Unified login that granted no Instagram account, in plain words, with the cause in Diagnostics", async () => {
     unifiedEnv();
     answer("/debug_token", { data: { expires_at: 0 } });
     answer("/me/assigned_instagram_accounts", { data: [] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toContain("instagram=failed");
-    expect(decodeURIComponent(response.headers.get("location")!)).toContain(
-      "business_management"
-    );
+    expect(landing(response)).toEqual({
+      at: SETTINGS,
+      query: { instagram: "failed", code: "no_account" },
+    });
+    expect(response.headers.get("location")).not.toContain("business_management");
+    expect(mockPrisma.operationalEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        level: "ERROR",
+        workspaceId: "workspace",
+        message: expect.stringMatching(
+          /^Instagram connection failed \(no_account at assets\): .*business_management/
+        ),
+        payload: expect.objectContaining({ kind: "no_account", step: "assets" }),
+      }),
+    });
     expect(mockPrisma.instagramAccount.create).not.toHaveBeenCalled();
   });
 });
@@ -488,7 +509,7 @@ describe("the Facebook Page at a connect", () => {
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toBe("https://app.test/dashboard?connected=true");
+    expect(landing(response)).toEqual(connected("row_ig1"));
     const data = createdData("ig1")!;
     expect(data.facebookPageStatus).toBe("failed");
     expect(data.facebookPageReadAt).toBeNull();
@@ -503,7 +524,7 @@ describe("the Facebook Page at a connect", () => {
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toBe("https://app.test/dashboard?connected=true");
+    expect(landing(response)).toEqual(connected("row_ig1"));
     expect(createdData("ig1")).toEqual(
       expect.objectContaining({ facebookPageStatus: "failed", facebookPageReadAt: null })
     );
@@ -515,7 +536,7 @@ describe("the Facebook Page at a connect", () => {
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toBe("https://app.test/dashboard?connected=true");
+    expect(landing(response)).toEqual(connected("row_ig1"));
     expect(createdData("ig1")).toEqual(
       expect.objectContaining({
         facebookPageId: null,
@@ -597,7 +618,184 @@ describe("the Facebook Page at a connect", () => {
 
     const response = await callback();
 
-    expect(response.headers.get("location")).toBe("https://app.test/dashboard?connected=true");
+    expect(landing(response)).toEqual(connected("row_ig1"));
     expect(mockPrisma.instagramAccount.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+// B3 (Meta submission plan, part B): what Settings learns from the callback.
+describe("the result of a connect", () => {
+  function failedEvents() {
+    return mockPrisma.operationalEvent.create.mock.calls
+      .map(([args]) => args.data)
+      .filter((data) => data.level === "ERROR");
+  }
+  const failed = (code: string) => ({ at: SETTINGS, query: { instagram: "failed", code } });
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("counts a granted account that is connected elsewhere as skipped", async () => {
+    unifiedLogin();
+    answer("/me/assigned_instagram_accounts", { data: [{ id: "ig1" }, { id: "ig2" }] });
+    answer("/ig2", { id: "ig2", username: "two" });
+    vi.mocked(canConnectInstagramAccount).mockImplementation(async ({ instagramId }) =>
+      instagramId === "ig2"
+        ? { allowed: false, reason: "already_connected" as const }
+        : { allowed: true, reason: null }
+    );
+
+    expect(landing(await callback())).toEqual(connected("row_ig1", { skipped: "1" }));
+  });
+
+  it("counts an account whose row this workspace may not update as skipped", async () => {
+    unifiedLogin();
+    answer("/me/assigned_instagram_accounts", { data: [{ id: "ig1" }, { id: "ig2" }] });
+    answer("/ig2", { id: "ig2", username: "two" });
+    answer("/ig2/subscribed_apps", { success: true });
+    mockPrisma.instagramAccount.findUnique.mockImplementation(async ({ where }) =>
+      where.instagramId === "ig2" ? { id: "zernio_row" } : null
+    );
+    mockPrisma.instagramAccount.updateMany.mockResolvedValue({ count: 0 });
+
+    expect(landing(await callback())).toEqual(connected("row_ig1", { skipped: "1" }));
+  });
+
+  it("names at most 10 connected rows", async () => {
+    unifiedLogin();
+    const ids = Array.from({ length: 12 }, (_, i) => `ig${i + 1}`);
+    answer("/me/assigned_instagram_accounts", { data: ids.map((id) => ({ id })) });
+    for (const id of ids) {
+      answer(`/${id}`, { id, username: id });
+      answer(`/${id}/subscribed_apps`, { success: true });
+    }
+
+    const { query } = landing(await callback());
+
+    expect(query.accounts.split(",")).toEqual(ids.slice(0, 10).map((id) => `row_${id}`));
+    expect(mockPrisma.instagramAccount.create).toHaveBeenCalledTimes(12);
+  });
+
+  it("warns when the token lacks a permission every account needs", async () => {
+    unifiedLogin({ scopes: ["instagram_basic", "instagram_manage_comments", "pages_show_list"] });
+    expect(landing(await callback())).toEqual(connected("row_ig1", { permissions: "missing" }));
+  });
+
+  it("does not warn for a missing business_management, which working tokens never list", async () => {
+    unifiedLogin({
+      scopes: ["instagram_basic", "instagram_manage_comments", "instagram_manage_messages"],
+    });
+    expect(landing(await callback()).query).not.toHaveProperty("permissions");
+  });
+
+  it.each([
+    ["error=access_denied", "error=access_denied&error_reason=user_denied"],
+    ["error_reason=user_denied", "error=permissions_error&error_reason=user_denied"],
+  ])("says the prompt was declined for %s", async (_name, query) => {
+    const response = await GET(
+      new NextRequest(`https://app.test/api/instagram/callback?${query}&state=s`)
+    );
+    expect(landing(response)).toEqual({ at: SETTINGS, query: { instagram: "denied" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("turns any other error from Meta into an unknown failure, with Meta's words in Diagnostics only", async () => {
+    const long = "x".repeat(250);
+    const response = await GET(
+      new NextRequest(
+        `https://app.test/api/instagram/callback?error=server_error&error_reason=boom&error_description=${long}&state=s`
+      )
+    );
+
+    expect(landing(response)).toEqual(failed("unknown"));
+    expect(failedEvents()).toEqual([
+      expect.objectContaining({
+        source: "SYSTEM",
+        workspaceId: "workspace",
+        payload: { error: "server_error", error_reason: "boom", error_description: "x".repeat(200) },
+      }),
+    ]);
+  });
+
+  it("calls a failed code exchange expired", async () => {
+    unifiedEnv();
+    mockExchange.mockRejectedValue(
+      new Error('Token exchange failed: {"error":{"message":"This authorization code has been used."}}')
+    );
+
+    const response = await callback();
+
+    expect(landing(response)).toEqual(failed("expired"));
+    expect(failedEvents()[0].message).toMatch(
+      /^Instagram connection failed \(expired at exchange\): Token exchange failed/
+    );
+  });
+
+  it("calls a token Meta refuses at the Instagram Login swap expired", async () => {
+    vi.stubEnv("INSTAGRAM_APP_SECRET", "ig-secret");
+    mockExchange.mockResolvedValue({ accessToken: "short", userId: "1" });
+    answer("/access_token", graphError(190));
+    expect(landing(await callback())).toEqual(failed("expired"));
+    expect(failedEvents()[0].payload).toEqual(expect.objectContaining({ kind: "expired", step: "token" }));
+  });
+
+  it("calls a request limit rate_limited", async () => {
+    unifiedLogin();
+    answer("/ig1", graphError(4));
+    expect(landing(await callback())).toEqual(failed("rate_limited"));
+  });
+
+  it("calls a network failure unavailable", async () => {
+    unifiedLogin();
+    routes.delete("/me/assigned_instagram_accounts");
+    expect(landing(await callback())).toEqual(failed("unavailable"));
+  });
+
+  it("calls Meta's own outage unavailable", async () => {
+    unifiedLogin();
+    answer("/me/assigned_instagram_accounts", graphError(2, 500));
+    expect(landing(await callback())).toEqual(failed("unavailable"));
+  });
+
+  it("calls a profile read refused with 100/33 a missing permission", async () => {
+    unifiedLogin();
+    answer("/ig1", graphError(100, 400, 33));
+
+    const response = await callback();
+
+    expect(landing(response)).toEqual(failed("permission"));
+    expect(failedEvents()[0]).toEqual(
+      expect.objectContaining({
+        message: expect.stringMatching(/^Instagram connection failed \(permission at account\): Refused for this test/),
+        payload: expect.objectContaining({ reason: expect.stringContaining("Refused for this test") }),
+      })
+    );
+  });
+
+  it("puts no reason and no Meta text into any redirect", async () => {
+    const cases: Array<() => void> = [
+      () => {
+        unifiedEnv();
+        mockExchange.mockRejectedValue(new Error("Token exchange failed: secret detail"));
+      },
+      () => {
+        unifiedLogin();
+        answer("/ig1", graphError(100, 400, 33));
+      },
+      () => {
+        unifiedEnv();
+        answer("/debug_token", { data: { expires_at: 0 } });
+        answer("/me/assigned_instagram_accounts", { data: [] });
+      },
+    ];
+    for (const setUp of cases) {
+      vi.clearAllMocks();
+      routes = new Map();
+      setUp();
+      const location = (await callback()).headers.get("location")!;
+      expect(location).not.toContain("reason=");
+      expect(decodeURIComponent(location)).not.toMatch(/Refused|secret|business_management|Token exchange/);
+    }
   });
 });

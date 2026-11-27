@@ -8,6 +8,7 @@
 
 import type { StaticMessageKey } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
+import { CONNECT_START_URL } from "@/lib/instagram/connect-flow";
 import { usePathname } from "next/navigation";
 
 const pageTitles: Record<string, StaticMessageKey> = {
@@ -83,7 +84,7 @@ export default function TopBar({
         </p>
       ) : (
         <a
-          href="/api/instagram/connect"
+          href={CONNECT_START_URL}
           className="shrink-0 whitespace-nowrap text-sm font-medium px-3 py-1.5 rounded bg-accent text-white hover:bg-accent-hover"
         >
           {/* Full label needs more room than a 360px header has to spare. */}

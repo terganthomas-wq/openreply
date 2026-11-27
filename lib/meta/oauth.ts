@@ -22,7 +22,11 @@ const INSTAGRAM_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
-const STATE_MAX_AGE_MS = 10 * 60 * 1000;
+// B3: Meta's reviewers read the permissions in Meta's dialog before they
+// allow them; 30 minutes keeps them from coming back to "expired". A replay
+// would still need a signed-in owner or admin of the workspace and Meta's
+// fresh code.
+const STATE_MAX_AGE_MS = 30 * 60 * 1000;
 
 interface OAuthStatePayload {
   workspaceId: string;

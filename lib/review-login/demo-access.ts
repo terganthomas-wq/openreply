@@ -26,6 +26,32 @@ export const DEMO_UNAVAILABLE = "Not available in the demo workspace.";
  */
 export const DEMO_PRIVATE_REPLIES_PER_HOUR = 10;
 
+/**
+ * What a disconnect answers for the demo workspace's demo account (plan S5
+ * amendment C, lib/review-login/demo-account.ts): it stays connected during
+ * the review.
+ */
+export const DEMO_ACCOUNT_LOCKED = "demo_account_locked";
+
+/**
+ * The demo workspace's demo account among its accounts: the earliest
+ * connected, then the smallest id. The operator connects it first, before
+ * any reviewer can sign in, and a reconnect keeps connectedAt.
+ */
+export function demoAccountIdOf(
+  accounts: readonly { id: string; connectedAt: Date | string }[]
+): string | null {
+  let first: { id: string; at: number } | null = null;
+  for (const account of accounts) {
+    const at = new Date(account.connectedAt).getTime();
+    if (Number.isNaN(at)) continue;
+    if (!first || at < first.at || (at === first.at && account.id < first.id)) {
+      first = { id: account.id, at };
+    }
+  }
+  return first?.id ?? null;
+}
+
 /** Whether the signed-in context is the app review's demo workspace. */
 export function isReviewDemo(
   context: { workspace?: { reviewDemo?: boolean | null } | null } | null | undefined

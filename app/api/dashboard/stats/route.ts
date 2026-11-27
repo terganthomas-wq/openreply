@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUserId, getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
+import { demoAccountIdOf } from "@/lib/review-login/demo-access";
 import {
   calculateCtr,
   CLICK_ROW_SELECT,
@@ -58,6 +59,8 @@ export async function GET(request: NextRequest) {
       select: {
         name: true,
         dmsSentThisPeriod: true,
+        // B3: the app review's demo workspace keeps its demo account.
+        reviewDemo: true,
       },
     }),
     prisma.instagramAccount.findFirst({
@@ -97,6 +100,9 @@ export async function GET(request: NextRequest) {
         facebookPageName: true,
         facebookPageStatus: true,
         facebookPageReadAt: true,
+        // B3: "Verbunden seit …", and what "Trennen" deletes with it.
+        connectedAt: true,
+        _count: { select: { automations: true, contacts: true } },
       },
     }),
     prisma.automation.count({ where: { workspaceId, ...accountFilter } }),
@@ -209,6 +215,11 @@ export async function GET(request: NextRequest) {
     }))
   );
 
+  // B3: in the app review's demo workspace the earliest connected account
+  // is the operator's demo account, which cannot be disconnected
+  // (lib/review-login/demo-account.ts).
+  const demoAccountId = workspace?.reviewDemo ? demoAccountIdOf(instagramAccounts) : null;
+
   const firstName =
     user?.name?.trim().split(/\s+/)[0] ||
     user?.email?.split("@")[0] ||
@@ -221,7 +232,10 @@ export async function GET(request: NextRequest) {
       contactsCount: contactRows.length,
       workspace,
       instagramAccount,
-      instagramAccounts,
+      instagramAccounts: instagramAccounts.map((account) => ({
+        ...account,
+        demoAccount: account.id === demoAccountId,
+      })),
       selectedInstagramAccountId: selectedAccountId,
       totalAutomations,
       activeAutomations,

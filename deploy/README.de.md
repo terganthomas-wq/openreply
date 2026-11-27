@@ -68,6 +68,80 @@ Verbindungen von vor diesem Stand einmal neu verbinden.
 
 ## Instagram verbinden und trennen
 
+### Verbinden
+
+In den *Einstellungen* steht unter „Instagram-Verbindung“ immer der Button
+„Instagram verbinden“, auch wenn schon ein Konto verbunden ist: Derselbe Weg
+verbindet ein Konto neu (Kampagnen, Kontakte und Statistiken bleiben) oder
+ein weiteres Konto. Er öffnet an Ort und Stelle zuerst die Liste „Bevor du
+verbindest“:
+
+1. Das Instagram-Konto ist ein professionelles Konto (Unternehmen oder
+   Creator).
+2. In der Instagram-App ist „Zugriff auf Nachrichten erlauben“
+   eingeschaltet: Einstellungen → Nachrichten und Story-Antworten →
+   Nachrichtensteuerung → Verbundene Tools (der Weg in der deutschen App).
+3. Im Meta-Fenster das Business-Portfolio wählen. Liegt das Konto in
+   mehreren Portfolios, jedes einzeln verbinden.
+4. Das Instagram-Konto und die damit verknüpfte Facebook-Seite wählen; ohne
+   Seite nur das Konto.
+5. Alle Berechtigungen erlauben, die Meta abfragt.
+
+Erst „Weiter zu Meta“ öffnet Metas Fenster, „Abbrechen“ schließt die Liste.
+Zum Abhaken gibt es nichts. Mitglieder sehen keinen Button, nur „Bitte den
+Inhaber oder einen Admin deines Workspaces, Instagram zu verbinden.“
+
+Jedes „Neu verbinden“ (die roten Hinweise oben und beim Konto, die Seite
+*Kommentare*), „Instagram verbinden“ oben rechts und die Links auf der
+*Übersicht* führen auf `/settings?connect=1`: die Einstellungen mit offener
+Liste. Das ist ein Tippen mehr als früher und erinnert an die
+Facebook-Seite. Die Anmeldung bei Meta darf bis zu 30 Minuten dauern
+(früher 10), damit niemand, der die Berechtigungen in Ruhe liest, mit
+„abgelaufen“ zurückkommt.
+
+Nach dem Verbinden landest du wieder in den *Einstellungen* (nicht mehr im
+Dashboard), oben „Instagram ist verbunden“: jedes Konto dieser Anmeldung mit
+seiner Facebook-Seite, „Neue Kampagne“ bei einem Konto ohne Kampagne, was die
+App jetzt macht, wie viele Konten übersprungen wurden (schon in einem anderen
+Workspace verbunden), eine Warnung, wenn Meta eine nötige Berechtigung nicht
+erteilt hat, und bei einer offenen Störung *Nachrichten kommen nicht an*,
+dass sie von selbst verschwindet, sobald wieder etwas ankommt. In der
+Adresse stehen dabei nur die Kennungen der Konten-Zeilen, keine Namen.
+
+Unter jedem Konto steht in klaren Worten, wie es steht: „Verbunden seit …“ ·
+„Zugang läuft nicht ab“ (oder „Zugang gültig bis …“) · „Empfang von
+Instagram aktiv“ (oder „… noch nicht eingerichtet: neu verbinden“), darunter
+die Zeile zur Facebook-Seite. Ist die Verbindung unterbrochen oder kommen
+keine Button-Tipps an, steht dort wie bisher der rote Hinweis.
+
+Klappt das Verbinden nicht, steht oben ein klarer Satz statt Metas Text, mit
+„Noch mal versuchen“ (öffnet wieder die Liste):
+
+- Meta-Fenster geschlossen oder Berechtigungen abgelehnt: „Du hast das
+  Meta-Fenster geschlossen oder die Berechtigungen nicht erlaubt. …“
+- Anmeldung älter als 30 Minuten oder unvollständig zurück: „Die Anmeldung
+  bei Meta hat länger als 30 Minuten gedauert …“
+- Meta hat kein Konto freigegeben (`no_account`, meist fehlt
+  `business_management` in der Login-Konfiguration): „Meta hat kein
+  Instagram-Konto freigegeben. …“
+- Eine Berechtigung fehlt (`permission`): „Meta hat nicht alle nötigen
+  Berechtigungen erteilt. …“
+- Code oder Zugang abgelaufen (`expired`): „Die Anmeldung bei Meta ist
+  abgelaufen oder wurde unterbrochen. …“
+- Meta-Limit (`rate_limited`): „Meta nimmt gerade keine weiteren Anfragen
+  an. …“, etwa eine Stunde warten.
+- Meta nicht erreichbar (`unavailable`): „Meta war gerade nicht erreichbar.
+  …“
+- Alles andere (`unknown`): „Das Verbinden hat nicht geklappt. …“
+- Wie bisher: „Konto bereits verbunden“ (in einem anderen Workspace) und
+  „Nicht erlaubt“ (Mitglied). Ohne Einrichtung auf dem Server: „Die
+  Verbindung zu Instagram ist auf diesem Server noch nicht eingerichtet.“
+
+In der Adresse steht nur die Art (`?instagram=failed&code=…`). Die
+technische Ursache steht in der *Diagnose*: „Instagram connection failed
+(<Art> at <Schritt>): <Metas Text>“. Fehlen Variablen, nennt die *Diagnose*
+ihre Namen („Instagram connection is not set up: missing …“), nie einen Wert.
+
 ### Die Facebook-Seite des Kontos
 
 Beim Verbinden über Unified Login liest das Tool einmal, welche
@@ -144,6 +218,32 @@ in den 30 Tagen vor dem Einreichen. Das tägliche Lesen soll dieser Aufruf für
 Meta-Dashboard nach bis zu 2 Tagen. Welche Rechte der Token beim Verbinden
 hatte, steht im Diagnose-Eintrag des Verbindens (`scopes`, nur in der
 Datenbank, nicht auf der Seite).
+
+### Trennen
+
+„Trennen“ (nur für Inhaber und Admins) löscht das Konto mit allem, was dazu
+gehört: Kampagnen, Kontakte mit Tags und Angebotsverlauf, DM-Protokolle,
+Link-Statistik und Follower-Verlauf. Die Frage davor sagt das mit den Zahlen
+und rät, zum Reparieren stattdessen „Instagram verbinden“ zu nehmen: Neu
+verbinden behält alles. Im Live-Betrieb deshalb nie trennen, sondern neu
+verbinden. Bei Meta abgemeldet wird das Konto beim Trennen nicht. Klappt das
+Trennen nicht, sagt die Seite das, statt einfach neu zu laden.
+
+Die Anfrage braucht das Konto: Ohne gültige Konto-Angabe löscht sie nichts
+(400), ein Konto eines anderen Workspaces findet sie nicht (404). Früher
+löschte eine Anfrage ohne Angabe alle Konten des Workspaces samt Kampagnen.
+Jedes Trennen steht in der *Diagnose* („Instagram account @<konto>
+disconnected: <n> campaigns and <m> contacts deleted“). Den Endpunkt nie auf
+dem Live-System ausprobieren: Eine ältere Version hinter derselben Adresse
+löscht ohne Angabe alles.
+
+Im Demo-Workspace der App-Prüfung bleibt das zuerst verbundene Konto, das
+Demo-Konto, während der Prüfung verbunden: Statt „Trennen“ steht dort
+„Demo-Konto: bleibt während der Prüfung verbunden“, und die Anfrage
+antwortet 403 (`demo_account_locked`) und löscht nichts. Ein Neu-Verbinden
+behält die Reihenfolge, das Konto bleibt also das Demo-Konto. Konten, die
+Prüfer selbst verbinden, können sie trennen; jedes solche Trennen schickt
+zusätzlich eine E-Mail an `OPERATOR_EMAILS` (ohne die Variable keine).
 
 ## Testen und Eigenheiten von Instagram
 
@@ -552,8 +652,8 @@ Was dann passiert:
 So verbindest du neu (Inhaber oder Admin, etwa zwei Minuten):
 
 1. *Einstellungen* öffnen (der Link in der E-Mail führt direkt hin).
-2. „Neu verbinden“ oder „Mit eigener Meta-App verbinden“ tippen und bei
-   Meta anmelden.
+2. „Neu verbinden“ tippen (oder „Instagram verbinden“), dann „Weiter zu
+   Meta“, und bei Meta anmelden.
 3. Das Instagram-Konto wählen und, falls es mit einer Facebook-Seite
    verknüpft ist, auch diese Seite. Alle Berechtigungen erlauben.
 
@@ -1110,8 +1210,10 @@ deinem Go):
 Meta-Fenster dabei nur das Demo-Portfolio, das Demo-Konto und die
 Demo-Seite wählen, nie deine eigene Seite oder dein Live-Konto. Wählst du
 dein Live-Konto doch, überspringt die App es: Es gehört zu deinem
-Arbeitsbereich und wird vom Demo-Arbeitsbereich aus nie geändert. Danach
-entstehen in diesem Fenster die Demo-Kampagne und ihre Texte.
+Arbeitsbereich und wird vom Demo-Arbeitsbereich aus nie geändert. Weil du
+das Demo-Konto als Erstes verbindest, können die Prüfer es nicht trennen
+(siehe *Instagram verbinden und trennen*). Danach entstehen in diesem Fenster
+die Demo-Kampagne und ihre Texte.
 
 **Sitzungen.** Eine Prüfer-Sitzung hält höchstens 24 Stunden und nie über
 `REVIEW_LOGIN_UNTIL` hinaus (bis 23:59:59 UTC, in Berlin 00:59 oder 01:59

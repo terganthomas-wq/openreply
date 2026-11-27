@@ -155,7 +155,7 @@ describe("a comment row on the Kommentare page", () => {
     });
     expect(html).toContain("Die Verbindung zu Instagram ist unterbrochen. Verbinde zuerst neu.");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>DM senden/);
-    expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
+    expect(html).toMatch(/<a href="\/settings\?connect=1"[^>]*>Neu verbinden<\/a>/);
 
     // A DM that went out still says so, and needs no reconnect.
     const sent = render({

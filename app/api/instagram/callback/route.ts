@@ -3,6 +3,12 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { getBaseUrl, isUnifiedLogin, requireEnv } from "@/lib/env";
 import { canConnectInstagramAccount } from "@/lib/instagram-accounts";
+import {
+  classifyConnectError,
+  connectFailureMessage,
+  type ConnectStep,
+} from "@/lib/instagram/connect-errors";
+import { connectedUrl, lacksRequiredScope } from "@/lib/instagram/connect-flow";
 import { clearConnectionIncident } from "@/lib/instagram/connection-state";
 import {
   facebookPageConnectData,
@@ -36,14 +42,43 @@ function describeError(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : "unknown error";
 }
 
+// Meta's own error parameters, as they go into Diagnostics.
+const META_ERROR_PARAM_MAX = 200;
+
 export async function GET(request: NextRequest) {
-  const code = request.nextUrl.searchParams.get("code");
-  const error = request.nextUrl.searchParams.get("error");
-  const state = verifyOAuthState(request.nextUrl.searchParams.get("state"));
+  const params = request.nextUrl.searchParams;
+  const code = params.get("code");
+  const error = params.get("error");
+  const state = verifyOAuthState(params.get("state"));
   const baseUrl = getBaseUrl();
 
   if (error) {
-    return NextResponse.redirect(`${baseUrl}/settings?instagram=denied`);
+    const errorReason = params.get("error_reason");
+    // The person closed Meta's window or declined the permissions.
+    if (error === "access_denied" || errorReason === "user_denied") {
+      return NextResponse.redirect(`${baseUrl}/settings?instagram=denied`);
+    }
+    // Anything else Meta reports goes to Diagnostics, never into the URL.
+    if (state) {
+      const clip = (value: string | null) =>
+        value === null ? null : value.slice(0, META_ERROR_PARAM_MAX);
+      await prisma.operationalEvent
+        .create({
+          data: {
+            source: "SYSTEM",
+            level: "ERROR",
+            workspaceId: state.workspaceId,
+            message: `Instagram connection failed (unknown at the Meta dialog): ${clip(error)}`,
+            payload: {
+              error: clip(error),
+              error_reason: clip(errorReason),
+              error_description: clip(params.get("error_description")),
+            },
+          },
+        })
+        .catch(() => {});
+    }
+    return NextResponse.redirect(`${baseUrl}/settings?instagram=failed&code=unknown`);
   }
 
   if (!code || !state) {
@@ -66,6 +101,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${baseUrl}/settings?instagram=forbidden`);
   }
 
+  // B3: which step a failure happened in, for its kind and for Diagnostics.
+  let step: ConnectStep = "exchange";
   try {
     const redirectUri = `${baseUrl}/api/instagram/callback`;
     const unifiedLogin = isUnifiedLogin();
@@ -73,6 +110,7 @@ export async function GET(request: NextRequest) {
       code,
       redirectUri
     );
+    step = "token";
 
     let accessToken: string;
     let tokenExpiresAt: Date | null;
@@ -98,6 +136,7 @@ export async function GET(request: NextRequest) {
       tokenExpiresAt = tokenInfo?.expiresAt ?? null;
       scopes = tokenInfo?.scopes ?? null;
       // One Unified login can grant several Instagram accounts; connect each.
+      step = "assets";
       accountIds = (await getAssignedInstagramAccounts(accessToken)).map(
         (account) => account.id
       );
@@ -122,7 +161,12 @@ export async function GET(request: NextRequest) {
     const auth = { accessToken, unifiedLogin };
     const metaLogin = unifiedLogin ? "UNIFIED" : "INSTAGRAM";
     const encryptedToken = encryptToken(accessToken);
-    let connected = 0;
+    // B3: the rows connected now (for the confirmation in Settings) and the
+    // granted accounts that were not (connected elsewhere, or not this
+    // workspace's to update).
+    const connectedIds: string[] = [];
+    let skipped = 0;
+    step = "account";
 
     for (const accountId of accountIds) {
       const userInfo = await getUserInfo(auth, accountId);
@@ -135,7 +179,10 @@ export async function GET(request: NextRequest) {
         workspaceId: state.workspaceId,
         instagramId,
       });
-      if (!connection.allowed) continue;
+      if (!connection.allowed) {
+        skipped++;
+        continue;
+      }
 
       const pageOutcome: PageOutcome | null = !pages
         ? null
@@ -174,7 +221,10 @@ export async function GET(request: NextRequest) {
         const updated = await prisma.instagramAccount.updateMany({
           where: { id: existing.id, workspaceId: state.workspaceId, provider: 'META' }, data,
         });
-        if (!updated.count) continue;
+        if (!updated.count) {
+          skipped++;
+          continue;
+        }
         // A1: the reconnect ends a lost-connection incident at once (and
         // forgets a single failed check); its start stays for the catch-up
         // of the missed comments (lib/instagram/connection-state.ts). Never
@@ -187,10 +237,11 @@ export async function GET(request: NextRequest) {
             );
           }
         );
+        connectedIds.push(existing.id);
       } else {
-        await prisma.instagramAccount.create({ data: { ...data, workspaceId: state.workspaceId, instagramId, provider: 'META' } });
+        const created = await prisma.instagramAccount.create({ data: { ...data, workspaceId: state.workspaceId, instagramId, provider: 'META' } });
+        connectedIds.push(created.id);
       }
-      connected++;
 
       if (pageOutcome) {
         // B4: what the connect found, in Diagnostics. A WARNING when a
@@ -222,35 +273,41 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    if (!connected) {
+    if (connectedIds.length === 0) {
       return NextResponse.redirect(
         `${baseUrl}/settings?instagram=already_connected`
       );
     }
 
-    return NextResponse.redirect(`${baseUrl}/dashboard?connected=true`);
+    // B3: Settings confirms what was connected, with its Facebook Page, and
+    // warns when Meta did not grant a permission every account needs.
+    return NextResponse.redirect(
+      connectedUrl(baseUrl, {
+        accountIds: connectedIds,
+        skipped,
+        permissionsMissing: unifiedLogin && lacksRequiredScope(scopes),
+      })
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
+    const kind = classifyConnectError(err, step);
     console.error("[Instagram Callback] Error:", err);
     // The message is the only diagnostic a self-hoster gets for a failed
     // connect, so persist it alongside the other operational events rather
-    // than leaving it in server logs they may not be able to reach.
+    // than leaving it in server logs they may not be able to reach. The URL
+    // and the page carry only the kind; Diagnostics shows the detail.
     await prisma.operationalEvent
       .create({
         data: {
           source: "SYSTEM",
           level: "ERROR",
           workspaceId: state.workspaceId,
-          message: "Instagram connection failed",
-          payload: { reason: message },
+          message: connectFailureMessage(kind, step, message),
+          payload: { reason: message, kind, step },
         },
       })
       .catch(() => {});
 
-    return NextResponse.redirect(
-      `${baseUrl}/settings?instagram=failed&reason=${encodeURIComponent(
-        message.slice(0, 200)
-      )}`
-    );
+    return NextResponse.redirect(`${baseUrl}/settings?instagram=failed&code=${kind}`);
   }
 }

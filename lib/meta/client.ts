@@ -106,6 +106,21 @@ export class PermissionError extends MetaApiError {
   }
 }
 
+/**
+ * A Unified login that granted no Instagram account
+ * (getAssignedInstagramAccounts). Its own class, so a connect can tell it
+ * the owner in plain words (lib/instagram/connect-errors.ts), while the
+ * message with the technical cause goes to Diagnostics.
+ */
+export class NoInstagramAccountError extends Error {
+  constructor() {
+    super(
+      "No Instagram account is assigned to this login. Add business_management to the Meta login configuration and connect again."
+    );
+    this.name = "NoInstagramAccountError";
+  }
+}
+
 interface GraphApiError {
   error: {
     message: string;
@@ -1083,11 +1098,7 @@ export async function getAssignedInstagramAccounts(
     await metaFetch(accessToken, url.toString())
   );
   const accounts = data.data ?? [];
-  if (!accounts.length) {
-    throw new Error(
-      "No Instagram account is assigned to this login. Add business_management to the Meta login configuration and connect again."
-    );
-  }
+  if (!accounts.length) throw new NoInstagramAccountError();
   return accounts;
 }
 

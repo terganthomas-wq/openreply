@@ -123,11 +123,13 @@ the claim, and Diagnostics shows why.
 
 ## Reconnecting
 
-Settings, "Reconnect" (or "Connect using your own Meta app"), log in with
-Meta, choose the account (and, if it is linked to a Facebook Page, that Page
-too) and allow all permissions. The callback updates the
-same account row and ends the incident at once; its start moves to
-`connectionCatchUpFrom`. Without a reconnect the incident ends with the first
+Settings, "Reconnect" (or "Connect Instagram"), then "Continue to Meta" under
+the checklist, log in with Meta, choose the account (and, if it is linked to
+a Facebook Page, that Page too) and allow all permissions. Every "Reconnect"
+of the banners, the settings notice and the Comments page opens that
+checklist first (`/settings?connect=1`, [Instagram connect](instagram-connect.md)).
+The callback updates the same account row and ends the incident at once; its
+start moves to `connectionCatchUpFrom`. Without a reconnect the incident ends with the first
 check that gets through. Either way the catch-up of the comments of the
 meantime starts right away.
 

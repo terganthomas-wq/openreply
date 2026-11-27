@@ -121,12 +121,13 @@ describe("the banner above every page", () => {
     expect(html).toContain(
       "Meistens steckt eins davon dahinter: Instagram wurde mit einer Facebook-Seite verknüpft oder davon getrennt (dann beim Neu verbinden die Seite mit auswählen), in Instagram ist „Zugriff auf Nachrichten erlauben“ ausgeschaltet, oder in der Business Suite ist unter „Weiterleiten von Unterhaltungen“ eine andere App als Standard für Instagram eingetragen."
     );
-    expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
+    expect(html).toMatch(/<a href="\/settings\?connect=1"[^>]*>Neu verbinden<\/a>/);
   });
 
   it("asks a member to have an owner or admin reconnect, without the button", () => {
     const html = inGerman(createElement(MessagingSilenceBanner, { silences: [SILENCE], canManage: false }));
     expect(html).toContain("Bitte den Inhaber oder einen Admin deines Workspaces, Instagram neu zu verbinden.");
+    expect(html).not.toContain("/settings?connect=1");
     expect(html).not.toContain("/api/instagram/connect");
   });
 
@@ -168,13 +169,14 @@ describe("the account on the settings page", () => {
     expect(html).toContain(
       "So behebst du es: Tippe auf „Neu verbinden“, melde dich bei Meta an, wähle dein Instagram-Konto und, falls es mit einer Facebook-Seite verknüpft ist, auch diese Seite, und erlaube alle Berechtigungen. Der Hinweis verschwindet von selbst, sobald wieder ein Button-Tipp, eine DM oder eine Lesebestätigung ankommt."
     );
-    expect(html).toMatch(/<a href="\/api\/instagram\/connect"[^>]*>Neu verbinden<\/a>/);
+    expect(html).toMatch(/<a href="\/settings\?connect=1"[^>]*>Neu verbinden<\/a>/);
   });
 
   it("asks a member to have it done", () => {
     const html = inGerman(createElement(MessagingSilenceNotice, { silence: SILENCE, canManage: false }));
     expect(html).toContain("Bitte den Inhaber oder einen Admin deines Workspaces, Instagram neu zu verbinden.");
     expect(html).not.toContain("So behebst du es");
+    expect(html).not.toContain("/settings?connect=1");
     expect(html).not.toContain("/api/instagram/connect");
   });
 });
