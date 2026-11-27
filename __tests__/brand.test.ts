@@ -35,6 +35,7 @@ import {
 import {
   FOLLOW_BUTTON_FALLBACK,
   FOLLOW_PROMPT_FALLBACK,
+  LINK_TEXT_FALLBACK,
 } from "../lib/campaigns/fallback-texts";
 import de from "../lib/i18n/de.json";
 import ptBR from "../lib/i18n/pt-BR.json";
@@ -267,10 +268,12 @@ describe("the brand guard", () => {
     expect(read(file)).not.toMatch(/star the repo|github/i);
   });
 
-  it("keeps the built-in follow request neutral", () => {
-    for (const text of [FOLLOW_PROMPT_FALLBACK, FOLLOW_BUTTON_FALLBACK]) {
+  it("keeps the built-in texts neutral, and the link's free of any language", () => {
+    for (const text of [FOLLOW_PROMPT_FALLBACK, FOLLOW_BUTTON_FALLBACK, LINK_TEXT_FALLBACK]) {
       expect(text).not.toMatch(/github|star|openreply|automat|\bbot\b/i);
     }
+    expect(LINK_TEXT_FALLBACK).not.toMatch(/[A-Za-z]/);
+    expect(read("lib/queue/dm-worker.ts")).not.toMatch(/Here's your link|Almost there/);
   });
 });
 

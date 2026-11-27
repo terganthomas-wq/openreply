@@ -18,7 +18,12 @@ import { checkOrigin, readJson } from "../lib/integrations/http";
 import { getCampaign, listCampaigns } from "../lib/integrations/campaigns";
 import { callTool, listTools } from "../lib/integrations/mcp";
 import { builtInMessageDefaults, type MessageDefaults } from "../lib/campaigns/message-defaults";
-import { OFFER_DELAY_MESSAGE, WEB_LINK_MESSAGE } from "../lib/campaigns/schema";
+import {
+  FOLLOW_PROMPT_RULE_MESSAGE,
+  LINK_TEXT_RULE_MESSAGE,
+  OFFER_DELAY_MESSAGE,
+  WEB_LINK_MESSAGE,
+} from "../lib/campaigns/schema";
 import { keyAccess } from "../lib/integrations/scopes";
 import { GET as listKeys, POST as createKey, DELETE as revokeKey } from "../app/api/integrations/keys/route";
 import { POST as mcp } from "../app/api/mcp/route";
@@ -448,6 +453,36 @@ describe("creating campaigns (campaigns:write)", () => {
     expect(await response.json()).toEqual({ error });
     const called = await (await mcp(callCreate(7, body))).json();
     expect(called.result).toEqual({ isError: true, content: [{ type: "text", text: error }] });
+    expect(state.campaigns.create).not.toHaveBeenCalled();
+  });
+
+  // B9: the dashboard's rules on the texts hold for .strict()'s copy of the
+  // create schema too (zod 4 keeps the refinements).
+  it.each([
+    ["a follow request without text", { followPromptMessage: "" }, `followPromptMessage: ${FOLLOW_PROMPT_RULE_MESSAGE}`],
+    ["a follow request without its button", { followPromptButtonLabel: "  " }, `followPromptButtonLabel: ${FOLLOW_PROMPT_RULE_MESSAGE}`],
+    ["a link DM that is only the link", { dmMessage: "{link}" }, `dmMessage: ${LINK_TEXT_RULE_MESSAGE}`],
+  ])("refuses %s over REST and MCP and stores nothing", async (_case, fields, problem) => {
+    const body = { ...reel, ...fields };
+    const error = `Invalid campaign: ${problem}`;
+    const response = await restCreate(post(body));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+    const called = await (await mcp(callCreate(9, body))).json();
+    expect(called.result).toEqual({ isError: true, content: [{ type: "text", text: error }] });
+    expect(state.campaigns.create).not.toHaveBeenCalled();
+  });
+
+  it("tells a minimal create which text the workspace's follow-gated defaults lack", async () => {
+    state.workspaces.findUnique.mockResolvedValue({
+      id: "workspace",
+      messageDefaults: { ...german, campaign: { ...german.campaign, followPromptButtonLabel: "" } },
+    });
+    const response = await restCreate(post(reel));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: `Invalid campaign: followPromptButtonLabel: ${FOLLOW_PROMPT_RULE_MESSAGE}`,
+    });
     expect(state.campaigns.create).not.toHaveBeenCalled();
   });
 

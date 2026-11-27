@@ -40,7 +40,9 @@ import {
 } from "../lib/campaigns/message-defaults";
 import {
   createAutomationSchema,
+  FOLLOW_PROMPT_RULE_MESSAGE,
   isWebLink,
+  LINK_TEXT_RULE_MESSAGE,
   OFFER_DELAY_MESSAGE,
   updateAutomationSchema,
 } from "../lib/campaigns/schema";
@@ -464,6 +466,95 @@ describe("campaignDefaultsFor", () => {
 
     expect(await campaignDefaultsFor("workspace_gone")).toEqual({});
     expect(mockPrisma.workspace.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// B9: a campaign brings its own follow request and words for its link DM,
+// so the worker never needs a built-in text (lib/campaigns/fallback-texts.ts).
+describe("the texts a new campaign needs", () => {
+  it.each([
+    ["no follow request text", { followPromptMessage: "" }, "followPromptMessage"],
+    ["a follow request of spaces", { followPromptMessage: "  \n " }, "followPromptMessage"],
+    ["no follow request at all", { followPromptMessage: null, followPromptButtonLabel: null }, "followPromptMessage"],
+    ["no button label", { followPromptButtonLabel: "" }, "followPromptButtonLabel"],
+    ["a button label of spaces", { followPromptButtonLabel: "   " }, "followPromptButtonLabel"],
+  ])("refuses a follow-gated campaign with %s", (_case, fields, field) => {
+    const parsed = createAutomationSchema.safeParse({ ...body, ...fields });
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.flatten().fieldErrors).toEqual({
+      [field]: [FOLLOW_PROMPT_RULE_MESSAGE],
+    });
+  });
+
+  it("takes a campaign without the follow gate and without its texts", () => {
+    const parsed = createAutomationSchema.safeParse({
+      ...body,
+      requireFollow: false,
+      followPromptMessage: "",
+      followPromptButtonLabel: null,
+    });
+
+    expect(parsed.success).toBe(true);
+  });
+
+  it.each(["{link}", " {LINK} ", "{link}\n", "{link} {link}"])(
+    "refuses the link DM %j, which is only the link",
+    (dmMessage) => {
+      const parsed = createAutomationSchema.safeParse({ ...body, dmMessage });
+
+      expect(parsed.error?.flatten().fieldErrors).toEqual({
+        dmMessage: [LINK_TEXT_RULE_MESSAGE],
+      });
+    }
+  );
+
+  it.each(["Here is your guide {link}", "{link} 👈", "Hi {username}, {link}", "No link here"])(
+    "takes the link DM %j",
+    (dmMessage) => {
+      expect(createAutomationSchema.safeParse({ ...body, dmMessage }).success).toBe(true);
+    }
+  );
+
+  it("leaves an empty DM text to the length check alone", () => {
+    const parsed = createAutomationSchema.safeParse({ ...body, dmMessage: "" });
+
+    expect(parsed.error?.flatten().fieldErrors.dmMessage).toHaveLength(1);
+    expect(parsed.error?.flatten().fieldErrors.dmMessage?.[0]).not.toBe(LINK_TEXT_RULE_MESSAGE);
+  });
+
+  it("is answered as the field in the dashboard's create route, which stores nothing", async () => {
+    for (const [fields, field, message] of [
+      [{ followPromptButtonLabel: "" }, "followPromptButtonLabel", FOLLOW_PROMPT_RULE_MESSAGE],
+      [{ dmMessage: "{link}" }, "dmMessage", LINK_TEXT_RULE_MESSAGE],
+    ] as const) {
+      const response = await POST(postRequest({ ...body, ...fields }));
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).details.fieldErrors).toEqual({ [field]: [message] });
+    }
+    expect(mockPrisma.automation.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a campaign made without the editor from defaults that switch the follow gate on without its texts", async () => {
+    const saved = {
+      ...german,
+      campaign: { ...german.campaign, followPromptMessage: "", offersEnabled: false },
+    };
+    mockPrisma.workspace.findUnique.mockResolvedValue({ messageDefaults: saved });
+
+    const parsed = createAutomationSchema.strict().safeParse({
+      ...(await campaignDefaultsFor("workspace_123")),
+      isActive: false,
+      name: "Prompt reel",
+      keywords: ["Prompt"],
+      postId: "media_1",
+      trackedDestinationUrl: "https://drive.google.com/file/d/abc/view",
+    });
+
+    expect(parsed.error?.flatten().fieldErrors).toEqual({
+      followPromptMessage: [FOLLOW_PROMPT_RULE_MESSAGE],
+    });
   });
 });
 

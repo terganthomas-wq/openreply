@@ -45,6 +45,8 @@ vi.mock("@/lib/campaigns/links", async (importOriginal) => ({
 
 import { PATCH, POST } from "../app/api/automations/route";
 import {
+  FOLLOW_PROMPT_RULE_MESSAGE,
+  LINK_TEXT_RULE_MESSAGE,
   OFFER_DELAY_MESSAGE,
   OFFER_RULE_MESSAGE,
   WEB_LINK_MESSAGE,
@@ -95,6 +97,13 @@ const openingDm = {
   openingDmButtonLabel: "Ja, schick sie mir",
 };
 
+// A follow gate with its own follow request, text and button (B9).
+const followRequest = {
+  requireFollow: true,
+  followPromptMessage: "Follow me first",
+  followPromptButtonLabel: "Done 👍",
+};
+
 // A campaign saved before this release: the new columns hold their database
 // defaults, and its opening-DM label is longer than the new limit of 20
 // (the API used to accept 64).
@@ -118,6 +127,16 @@ const legacyRow = {
   offersEnabled: false,
   offerIds: [],
   offerDelayHours: 0,
+};
+
+// A campaign saved before B9's rules: follow-gated without its follow
+// request, and a link DM that is only the link. The worker sends the
+// built-in texts for it.
+const incompleteRow = {
+  ...legacyRow,
+  followPromptMessage: null,
+  followPromptButtonLabel: null,
+  dmMessage: "{link}",
 };
 
 const offerCampaignRow = {
@@ -308,7 +327,7 @@ describe("POST /api/automations", () => {
     const response = await POST(
       postRequest({
         ...newCampaign,
-        requireFollow: true,
+        ...followRequest,
         followPromptRetryMessage: TEXT_640_UNITS,
       })
     );
@@ -321,7 +340,7 @@ describe("POST /api/automations", () => {
     const response = await POST(
       postRequest({
         ...newCampaign,
-        requireFollow: true,
+        ...followRequest,
         followPromptMessage: "a".repeat(1000),
       })
     );
@@ -359,8 +378,7 @@ describe("POST /api/automations", () => {
       postRequest({
         ...newCampaign,
         ignoreQuestionComments: false,
-        requireFollow: true,
-        followPromptMessage: "Follow me first",
+        ...followRequest,
         followPromptRetryMessage: "Still not following?",
         followPromptRetryButtonLabel: "Done now",
         deliveryTag: "  [LM] Guide sent  ",
@@ -434,7 +452,114 @@ describe("POST /api/automations", () => {
   });
 });
 
+describe("POST /api/automations, the texts a campaign needs (B9)", () => {
+  it.each([
+    ["without a follow request text", { requireFollow: true, followPromptButtonLabel: "Done 👍" }, "followPromptMessage", FOLLOW_PROMPT_RULE_MESSAGE],
+    ["without the follow request's button", { requireFollow: true, followPromptMessage: "Follow me first" }, "followPromptButtonLabel", FOLLOW_PROMPT_RULE_MESSAGE],
+    ["with a link DM that is only the link", { dmMessage: "  {link}  " }, "dmMessage", LINK_TEXT_RULE_MESSAGE],
+  ])("refuses a campaign %s and stores nothing", async (_case, fields, field, message) => {
+    const response = await POST(postRequest({ ...newCampaign, ...fields }));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).details.fieldErrors).toEqual({ [field]: [message] });
+    expect(mockPrisma.automation.create).not.toHaveBeenCalled();
+  });
+
+  it("stores a follow-gated campaign with its own follow request, as sent", async () => {
+    const response = await POST(postRequest({ ...newCampaign, ...followRequest }));
+
+    expect(response.status).toBe(201);
+    expect(createData()).toMatchObject({
+      followPromptMessage: "Follow me first",
+      followPromptButtonLabel: "Done 👍",
+    });
+  });
+});
+
 describe("PATCH /api/automations", () => {
+  it("still toggles and pauses a campaign saved without its follow request or link text", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(incompleteRow);
+
+    for (const isActive of [false, true]) {
+      mockPrisma.automation.update.mockClear();
+      const response = await PATCH(patchRequest({ isActive }));
+
+      expect(response.status).toBe(200);
+      expect(updateData()).toEqual({ isActive });
+    }
+  });
+
+  it.each([
+    ["the second follow request", { followPromptRetryMessage: "Still not?" }, "followPromptMessage"],
+    ["the follow gate's switch", { requireFollow: true }, "followPromptMessage"],
+    ["the text alone", { followPromptMessage: "Follow me first" }, "followPromptButtonLabel"],
+    ["the button alone, cleared", { followPromptMessage: "Follow me first", followPromptButtonLabel: "  " }, "followPromptButtonLabel"],
+  ])("refuses a change of %s that leaves the follow request incomplete", async (_case, fields, field) => {
+    mockPrisma.automation.findFirst.mockResolvedValue(incompleteRow);
+
+    const response = await PATCH(patchRequest(fields));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).details.fieldErrors).toEqual({
+      [field]: [FOLLOW_PROMPT_RULE_MESSAGE],
+    });
+    expect(mockPrisma.automation.update).not.toHaveBeenCalled();
+  });
+
+  it("saves a change that completes the follow request", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(incompleteRow);
+
+    const response = await PATCH(
+      patchRequest({ followPromptMessage: "Follow me first", followPromptButtonLabel: "Done 👍" })
+    );
+
+    expect(response.status).toBe(200);
+    expect(updateData()).toEqual({
+      followPromptMessage: "Follow me first",
+      followPromptButtonLabel: "Done 👍",
+    });
+  });
+
+  it("takes the follow gate off without asking for its texts", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(incompleteRow);
+
+    const response = await PATCH(patchRequest({ requireFollow: false }));
+
+    expect(response.status).toBe(200);
+    expect(updateData()).toMatchObject({ requireFollow: false, followPromptMessage: null });
+  });
+
+  it("refuses a link DM that is only the link, and saves one with words", async () => {
+    const refused = await PATCH(patchRequest({ dmMessage: " {LINK} " }));
+
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).details.fieldErrors).toEqual({
+      dmMessage: [LINK_TEXT_RULE_MESSAGE],
+    });
+    expect(mockPrisma.automation.update).not.toHaveBeenCalled();
+
+    mockPrisma.automation.findFirst.mockResolvedValue(incompleteRow);
+    const saved = await PATCH(patchRequest({ dmMessage: "Here it is {link}" }));
+    expect(saved.status).toBe(200);
+    expect(updateData()).toEqual({ dmMessage: "Here it is {link}" });
+  });
+
+  it("names both fields when both rules fail", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...legacyRow,
+      followPromptMessage: null,
+      followPromptButtonLabel: null,
+    });
+
+    const response = await PATCH(patchRequest({ requireFollow: true, dmMessage: "{link}" }));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).details.fieldErrors).toEqual({
+      followPromptMessage: [FOLLOW_PROMPT_RULE_MESSAGE],
+      dmMessage: [LINK_TEXT_RULE_MESSAGE],
+    });
+  });
+
   it("toggles a legacy campaign without touching any other field", async () => {
     const response = await PATCH(patchRequest({ isActive: false }));
 

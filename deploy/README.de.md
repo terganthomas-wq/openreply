@@ -86,6 +86,16 @@ neu verbinden.
   (`bash deploy/oracle/upload-env.sh <server-ip> <ordner>/worker.env`).
 - Die Warte-Nachricht beim Follow-Gate steht in `FOLLOW_RECHECK_ACK_MESSAGE`
   (worker.env, über `deploy/make-env.mjs`).
+- Eine Kampagne mit Follow-Gate lässt sich nur mit Text und Button-Text für
+  die Bitte ums Folgen speichern, und die Link-Nachricht braucht neben dem
+  Link noch etwas Text (Editor, API und Import prüfen dasselbe). Ein- und
+  Ausschalten geht immer, auch bei einer älteren Kampagne ohne diese Texte.
+  Fehlt einer gespeicherten Kampagne trotzdem einer, schickt das Tool einen
+  neutralen englischen Ersatz: als Bitte ums Folgen „Please follow me first,
+  then tap the button below and I'll send it over.“ mit dem Button „i'm
+  following“, über dem Link-Button „👇“. Jedes Mal steht dann in der
+  *Diagnose* die Warnung „Built-in text sent: the campaign has no follow
+  request“ oder „… no link text“: Kampagne öffnen, Text ergänzen, speichern.
 - Liest jemand die erste DM nur, ohne auf den Button zu tippen, schickt das
   Tool 5 Minuten später den Link nur, wenn Instagrams 24-Stunden-Fenster
   offen ist: Die Person hat in den 24 Stunden davor selbst geschrieben oder

@@ -46,8 +46,9 @@ import {
   matchCommentToCampaign,
 } from "@/lib/automation/comment-match";
 import {
-  FOLLOW_BUTTON_FALLBACK,
-  FOLLOW_PROMPT_FALLBACK,
+  followRequestTexts,
+  LINK_TEXT_FALLBACK,
+  type BuiltInTextGap,
 } from "@/lib/campaigns/fallback-texts";
 import {
   MANUAL_MATCHED_KEYWORD,
@@ -198,11 +199,32 @@ function buildInlineLinkFallback(
 }
 
 type RevealAutomation = {
+  id: string;
+  workspaceId: string;
   dmMessage: string;
   linkButtonLabel: string | null;
   trackedLinks: WorkerTrackedLink[];
   instagramAccount: { instagramId: string };
 };
+
+/**
+ * B9: a campaign stored without its own follow request or link text got the
+ * built-in one (lib/campaigns/fallback-texts.ts). Each time, a WARNING in
+ * Diagnostics names what the campaign lacks, so the owner completes it;
+ * saving a campaign like that is refused since (lib/campaigns/schema.ts).
+ * Best effort, like every event: it never fails the send it reports.
+ */
+async function logBuiltInText(
+  automation: { id: string; workspaceId: string },
+  gap: BuiltInTextGap
+): Promise<void> {
+  await logWorkerEvent({
+    workspaceId: automation.workspaceId,
+    level: "WARNING",
+    message: `Built-in text sent: the campaign has no ${gap}`,
+    payload: { automationId: automation.id },
+  });
+}
 
 /**
  * Deliver a campaign's reveal message as a direct message. Shared by the
@@ -237,11 +259,13 @@ async function sendRevealDirectMessage({
   }
 
   // Try button template first; if Meta rejects it, fall back to inline links.
-  const bodyText =
-    renderMessageWithoutLink({
-      message: automation.dmMessage,
-      commenterName,
-    }) || "Here's your link:";
+  // A link DM without words of its own (only for a campaign stored before
+  // that was refused) gets the built-in one above the button.
+  const linkText = renderMessageWithoutLink({
+    message: automation.dmMessage,
+    commenterName,
+  });
+  const bodyText = linkText || LINK_TEXT_FALLBACK;
   const recipientToken = hashRecipientId(userId);
   const buttons = buildLinkButtons(
     automation.trackedLinks,
@@ -249,6 +273,7 @@ async function sendRevealDirectMessage({
     recipientToken
   );
 
+  let builtInSent = false;
   try {
     await sendDirectMessageWithLinkButton({
       context: accessToken,
@@ -257,6 +282,7 @@ async function sendRevealDirectMessage({
       text: bodyText,
       buttons: buttons,
     });
+    builtInSent = !linkText;
   } catch (buttonError) {
     // A closed messaging window rejects the text retry too, so don't let it
     // overwrite the original error with a misleading one.
@@ -283,6 +309,8 @@ async function sendRevealDirectMessage({
       throw classifySendError(fallbackError);
     }
   }
+  // The inline text after a refused button carries the link itself.
+  if (builtInSent) await logBuiltInText(automation, "link text");
 }
 
 
@@ -1446,6 +1474,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       continue;
     }
     let delivered = false;
+    // B9: what the campaign lacked when a built-in text went out.
+    let builtInText: BuiltInTextGap | null = null;
     try {
       if (useOpeningDm) {
         const openingText = renderMessageWithTracking({
@@ -1466,8 +1496,9 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         });
       } else if (sendFollowPrompt) {
         // B9: a campaign without its own text gets the neutral built-in one.
+        const request = followRequestTexts(automation);
         const promptText = renderMessageWithoutLink({
-          message: automation.followPromptMessage || FOLLOW_PROMPT_FALLBACK,
+          message: request.message,
           commenterName,
         });
         await sendPrivateReplyWithButton({
@@ -1475,17 +1506,18 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           instagramAccountId: automation.instagramAccount.instagramId,
           commentId: commentId,
           text: promptText,
-          buttonTitle: automation.followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK,
+          buttonTitle: request.buttonLabel,
           payload: `followcheck:${automation.id}`,
           postId: mediaId,
         });
+        if (request.builtIn) builtInText = "follow request";
       } else if (automation.trackedLinks.length > 0) {
         // Try button template first; if Meta rejects it, fall back to inline links.
-        const bodyText =
-          renderMessageWithoutLink({
-            message: automation.dmMessage,
-            commenterName,
-          }) || "Here's your link:";
+        const linkText = renderMessageWithoutLink({
+          message: automation.dmMessage,
+          commenterName,
+        });
+        const bodyText = linkText || LINK_TEXT_FALLBACK;
         const buttons = buildLinkButtons(
           automation.trackedLinks,
           automation.linkButtonLabel,
@@ -1501,6 +1533,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
             buttons: buttons,
             postId: mediaId,
           });
+          if (!linkText) builtInText = "link text";
         } catch (buttonError) {
           // Only a template rejection is worth retrying as text. Anything else
           // (closed window, comment already replied to) fails the same way and
@@ -1632,6 +1665,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       }
       throw sendError;
     }
+
+    if (builtInText) await logBuiltInText(automation, builtInText);
 
     // Outside the send's try block, like on every other delivery path: work
     // that follows the link must never turn it into a failure.
@@ -2400,15 +2435,15 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
       // so this is the second request: its own text and label, falling back
       // to the first ones, and a ":retry" button whose tap gets the link.
       const secondRequest = !fromOpeningDm;
+      // B9: the built-in text and button only for what the campaign lacks.
+      const request = followRequestTexts(automation, secondRequest);
       const promptText = renderMessageWithoutLink({
-        message:
-          (secondRequest && automation.followPromptRetryMessage) ||
-          automation.followPromptMessage ||
-          FOLLOW_PROMPT_FALLBACK,
+        message: request.message,
         commenterName,
       });
+      let promptSent = false;
       try {
-        await sendPostbackOnce({
+        promptSent = await sendPostbackOnce({
           operationId,
           send: () =>
             sendDirectMessageWithButton({
@@ -2416,10 +2451,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
               instagramAccountId: automation.instagramAccount.instagramId,
               userId: userId,
               text: promptText,
-              buttonTitle:
-                (secondRequest && automation.followPromptRetryButtonLabel) ||
-                automation.followPromptButtonLabel ||
-                FOLLOW_BUTTON_FALLBACK,
+              buttonTitle: request.buttonLabel,
               payload: secondRequest
                 ? `followcheck:${automation.id}:retry`
                 : `followcheck:${automation.id}`,
@@ -2452,6 +2484,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           "[DM Worker] Failed to re-send follow prompt:",
           formatError(error),
         );
+      }
+      if (promptSent && request.builtIn) {
+        await logBuiltInText(automation, "follow request");
       }
       // The person's link waited for the pause, and this copy asked them to
       // follow instead: the link does not come with it.
@@ -3186,6 +3221,9 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       continue;
     }
 
+    // B9: the same built-in follow request as after a comment, only for
+    // what the campaign lacks.
+    const followRequest = followRequestTexts(automation);
     let linkSent = false;
     try {
       await sendClaimedPostback({
@@ -3197,13 +3235,10 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
                 instagramAccountId: automation.instagramAccount.instagramId,
                 userId: senderId,
                 text: renderMessageWithoutLink({
-                  message:
-                    automation.followPromptMessage ||
-                    "Almost there! Follow me and tap the button below to grab your link 💛",
+                  message: followRequest.message,
                   commenterName,
                 }),
-                buttonTitle:
-                  automation.followPromptButtonLabel || "I'm following ✅",
+                buttonTitle: followRequest.buttonLabel,
                 payload: `followcheck:${automation.id}`,
               })
             : sendRevealDirectMessage({
@@ -3296,6 +3331,10 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         },
       });
       throw error;
+    }
+
+    if (sendFollowPrompt && followRequest.builtIn) {
+      await logBuiltInText(automation, "follow request");
     }
 
     // Outside the send's try block, so a failure here can never mark the

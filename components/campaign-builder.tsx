@@ -49,7 +49,14 @@ import {
   FOLLOW_BUTTON_FALLBACK,
   FOLLOW_PROMPT_FALLBACK,
 } from "@/lib/campaigns/fallback-texts";
-import { isWebLink, offerRuleViolated } from "@/lib/campaigns/schema";
+import {
+  FOLLOW_PROMPT_RULE_MESSAGE,
+  isWebLink,
+  LINK_TEXT_RULE_MESSAGE,
+  linkTextMissing,
+  missingFollowRequestField,
+  offerRuleViolated,
+} from "@/lib/campaigns/schema";
 import { cleanCustomOrder, previewOffer } from "@/lib/offers/editor";
 import {
   OFFER_LATE_START_HOURS,
@@ -698,8 +705,18 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
     if (matchMode === "specific" && keywords.length === 0)
       return setError(t("Add at least one keyword, or switch to any word."));
     if (!dmMessage.trim()) return setError(t("Add the DM with the link."));
+    // B9: no campaign needs a built-in text; the API refuses the same.
+    if (linkTextMissing(dmMessage)) return setError(t(LINK_TEXT_RULE_MESSAGE));
     if (openingDmEnabled && (!openingDmMessage.trim() || !openingDmButtonLabel.trim()))
       return setError(t("Your opening DM needs a message and a button label."));
+    if (
+      missingFollowRequestField({
+        requireFollow,
+        followPromptMessage,
+        followPromptButtonLabel,
+      })
+    )
+      return setError(t(FOLLOW_PROMPT_RULE_MESSAGE));
     if (offersEnabled && !openingDmEnabled)
       return setError(t("Offers need the opening DM: Instagram only allows them after the person taps a button."));
     if (offersEnabled && offerOrderMode === "custom" && customOfferIds.length === 0)
@@ -740,9 +757,8 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
       secondaryButtonLabel: secondaryButtonLabel.trim() || "Open link",
       requireFollow,
       followPromptMessage: requireFollow ? followPromptMessage.trim() : "",
-      followPromptButtonLabel: requireFollow
-        ? followPromptButtonLabel.trim() || "i'm following"
-        : "",
+      // As typed: an empty label is refused above, never filled in silently.
+      followPromptButtonLabel: requireFollow ? followPromptButtonLabel.trim() : "",
       // Empty is saved as null, "not set": the second request then repeats
       // the first one's text and button.
       followPromptRetryMessage: requireFollow
@@ -820,15 +836,20 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         router.refresh();
       } else {
         // Surface the specific field that failed validation instead of a
-        // generic "Invalid input".
+        // generic "Invalid input"; the rules on the texts (B9) in the
+        // interface language.
         const fieldErrors = data.details?.fieldErrors as
           | Record<string, string[]>
           | undefined;
         const firstField = fieldErrors && Object.keys(fieldErrors)[0];
+        const firstError = firstField ? fieldErrors[firstField][0] : undefined;
         setError(
-          firstField
-            ? `${firstField}: ${fieldErrors[firstField][0]}`
-            : data.error ?? t("Failed to save campaign")
+          firstError === FOLLOW_PROMPT_RULE_MESSAGE ||
+            firstError === LINK_TEXT_RULE_MESSAGE
+            ? t(firstError)
+            : firstField
+              ? `${firstField}: ${firstError}`
+              : data.error ?? t("Failed to save campaign")
         );
         if (typeof window !== "undefined")
           window.scrollTo({ top: 0, behavior: "smooth" });

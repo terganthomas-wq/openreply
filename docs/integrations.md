@@ -151,6 +151,13 @@ curl -X POST https://YOUR-DOMAIN/api/v1/campaigns \
   (`trackedDestinationUrl`, `secondaryDestinationUrl`, `postUrl`) must be
   full `http://` or `https://` addresses; `javascript:`, `data:`, `mailto:`
   and every other scheme are refused with a `400`.
+- **Texts.** A campaign with the follow gate (`requireFollow`) needs its own
+  `followPromptMessage` and `followPromptButtonLabel`, from the body or the
+  workspace's defaults, and `dmMessage` needs words besides `{link}`.
+  Otherwise the create is refused with a `400` that names the field, as in
+  the editor and the import. The worker's neutral built-in texts
+  (`lib/campaigns/fallback-texts.ts`) are only a last resort for campaigns
+  stored before this rule, and each use writes a warning to Diagnostics.
 - **Trigger.** `postId` (an Instagram media id), `"matchAnyPost": true` or
   `"pendingNextReel": true`; words with `keywords`, or `"matchAnyWord": true`.
 - **Account.** `instagramAccountId` names one of the workspace's connected

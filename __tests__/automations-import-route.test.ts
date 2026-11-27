@@ -34,7 +34,12 @@ vi.mock("@/lib/workspace-access", () => ({
 
 import { POST as importCampaigns } from "../app/api/automations/import/route";
 import { POST as createCampaign } from "../app/api/automations/route";
-import { OFFER_RULE_MESSAGE, WEB_LINK_MESSAGE } from "../lib/campaigns/schema";
+import {
+  FOLLOW_PROMPT_RULE_MESSAGE,
+  LINK_TEXT_RULE_MESSAGE,
+  OFFER_RULE_MESSAGE,
+  WEB_LINK_MESSAGE,
+} from "../lib/campaigns/schema";
 
 // A row as the CSV-era import took it.
 const olderRow = {
@@ -59,6 +64,14 @@ const weg2Fields = {
   deliveryTag: "  [LM] Guide sent ",
   offersEnabled: true,
   offerIds: ["offer_2", "offer_1", "offer_2"],
+};
+
+// The first follow request a follow-gated row needs (B9), so that only the
+// field under test is refused.
+const followRequest = {
+  requireFollow: true,
+  followPromptMessage: "Follow me first",
+  followPromptButtonLabel: "Erledigt 👍",
 };
 
 const LABEL_21_UNITS = "Ja, gerne! 🙌🙌🙌🙌🙌";
@@ -241,13 +254,13 @@ describe("POST /api/automations/import", () => {
   it.each([
     {
       label: "a button label of 21 UTF-16 units",
-      fields: { requireFollow: true, followPromptRetryButtonLabel: LABEL_21_UNITS },
+      fields: { ...followRequest, followPromptRetryButtonLabel: LABEL_21_UNITS },
       field: "followPromptRetryButtonLabel",
       message: "At most 20 characters (emoji count as 2)",
     },
     {
       label: "a second follow request of 641 UTF-16 units",
-      fields: { requireFollow: true, followPromptRetryMessage: TEXT_641_UNITS },
+      fields: { ...followRequest, followPromptRetryMessage: TEXT_641_UNITS },
       field: "followPromptRetryMessage",
       message: "At most 640 characters (emoji count as 2)",
     },
@@ -256,6 +269,19 @@ describe("POST /api/automations/import", () => {
       fields: { offersEnabled: true },
       field: "offersEnabled",
       message: OFFER_RULE_MESSAGE,
+    },
+    // B9: no built-in DM text for an imported campaign either.
+    {
+      label: "a follow gate without its follow request",
+      fields: { requireFollow: true },
+      field: "followPromptMessage",
+      message: FOLLOW_PROMPT_RULE_MESSAGE,
+    },
+    {
+      label: "a link DM that is only the link",
+      fields: { dmMessage: "{link}" },
+      field: "dmMessage",
+      message: LINK_TEXT_RULE_MESSAGE,
     },
     {
       label: "a javascript: link",

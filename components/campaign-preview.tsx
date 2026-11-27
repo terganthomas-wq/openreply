@@ -4,6 +4,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import {
   FOLLOW_BUTTON_FALLBACK,
   FOLLOW_PROMPT_FALLBACK,
+  LINK_TEXT_FALLBACK,
 } from "@/lib/campaigns/fallback-texts";
 import {
   OFFER_LATE_START_HOURS,
@@ -547,15 +548,15 @@ function DmScreen({
             <div className="flex items-end gap-2">
               <Avatar url={avatarUrl} size={24} />
               <div className="max-w-[80%] overflow-hidden rounded-2xl rounded-bl-md bg-zinc-800">
-                {(!showCard || bodyText) && (
-                  <p className="whitespace-pre-wrap px-3 py-2 text-sm">
-                    {!revealMessage
-                      ? t("Write a message")
-                      : showCard
-                        ? bodyText
-                        : renderMessage(revealMessage, hasLink, linkUrl, t("your link"))}
-                  </p>
-                )}
+                {/* A link DM without words of its own (saved before that
+                    was refused) goes out with the built-in one (B9). */}
+                <p className="whitespace-pre-wrap px-3 py-2 text-sm">
+                  {!revealMessage
+                    ? t("Write a message")
+                    : showCard
+                      ? bodyText || LINK_TEXT_FALLBACK
+                      : renderMessage(revealMessage, hasLink, linkUrl, t("your link"))}
+                </p>
                 {showCard && (
                   <>
                     <div className="mx-1.5 mb-1.5 rounded-xl bg-zinc-700 px-4 py-1.5 text-center text-sm font-medium text-white">

@@ -225,6 +225,7 @@ import { FakeRedis } from "./helpers/fake-redis";
 import {
   FOLLOW_BUTTON_FALLBACK,
   FOLLOW_PROMPT_FALLBACK,
+  LINK_TEXT_FALLBACK,
 } from "../lib/campaigns/fallback-texts";
 
 const usagePeriodStart = new Date("2026-05-01T00:00:00.000Z");
@@ -1483,12 +1484,14 @@ describe("DM Worker — DM keyword trigger", () => {
     const processor = getProcessor();
     await processor(createMockMessageJob());
 
+    // Without texts of its own, the same built-in request as after a
+    // comment (B9).
     expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
       META_AUTH,
       "ig_456",
       "commenter_999",
       expect.any(String),
-      "I'm following ✅",
+      FOLLOW_BUTTON_FALLBACK,
       "followcheck:auto_789"
     );
     expect(mockSendDirectMessage).not.toHaveBeenCalled();
@@ -2652,7 +2655,12 @@ describe("DM Worker — follow-gate re-check", () => {
     );
     expect(mockQueueAdd).not.toHaveBeenCalled();
     // Nor is it a rejection: they were never told to follow before this.
-    expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+    // (The campaign has no follow request of its own: the one event is the
+    // built-in text's warning, B9.)
+    expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalledWith({
+      data: expect.objectContaining({ message: "Follow gate rejected a button tap" }),
+    });
+    expect(mockPrisma.operationalEvent.create).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -3814,9 +3822,15 @@ describe("DM Worker — second follow request", () => {
   });
 });
 
-// B9: a follow-gated campaign stored without its follow request gets the
-// neutral built-in one, never the upstream project's request for a star.
-describe("DM Worker — built-in follow request", () => {
+// B9: a campaign stored without its follow request or link text (saving one
+// is refused since) gets the neutral built-in one, never the upstream
+// project's request for a star, and each such send writes one WARNING.
+describe("DM Worker — built-in texts", () => {
+  const link = {
+    slug: "abc123",
+    label: "Primary campaign link",
+    destinationUrl: "https://example.com",
+  };
   const withoutTexts = {
     ...mockAutomation,
     requireFollow: true,
@@ -3824,59 +3838,239 @@ describe("DM Worker — built-in follow request", () => {
     followPromptButtonLabel: null,
     followPromptRetryMessage: null,
     followPromptRetryButtonLabel: null,
-    trackedLinks: [
-      {
-        slug: "abc123",
-        label: "Primary campaign link",
-        destinationUrl: "https://example.com",
-      },
-    ],
+    trackedLinks: [link],
+  };
+  const linkOnly = { ...mockAutomation, dmMessage: " {link} ", trackedLinks: [link] };
+  const lastRecheck = {
+    instagramAccountId: "ig_456",
+    userId: "commenter_999",
+    payload: "followcheck:auto_789",
+    followRecheck: true,
+    followRecheckAttempt: 2,
   };
 
-  beforeEach(() => {
-    mockGetUserFollowStatus.mockResolvedValue(false);
-  });
-
-  it("asks a commenter who does not follow with the neutral text and button", async () => {
-    mockPrisma.automation.findMany.mockResolvedValue([withoutTexts]);
-
-    await getProcessor()(createMockJob());
-
-    expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
-      META_AUTH,
-      "ig_456",
-      "comment_555",
-      FOLLOW_PROMPT_FALLBACK,
-      FOLLOW_BUTTON_FALLBACK,
-      "followcheck:auto_789"
+  function warning(gap: "follow request" | "link text") {
+    return {
+      data: {
+        workspaceId: "workspace_123",
+        source: "WORKER",
+        level: "WARNING",
+        message: `Built-in text sent: the campaign has no ${gap}`,
+        payload: { automationId: "auto_789" },
+      },
+    };
+  }
+  function builtInWarnings() {
+    return mockPrisma.operationalEvent.create.mock.calls.filter(([event]) =>
+      String(event?.data?.message).startsWith("Built-in text sent")
     );
-    const [, , , text, label] = mockSendPrivateReplyWithButton.mock.calls[0];
-    expect(`${text} ${label}`).not.toMatch(/github|star/i);
-  });
-
-  it("asks again with it after the last re-check", async () => {
-    mockPrisma.automation.findFirst.mockResolvedValue(withoutTexts);
-
-    await getProcessor()(
-      createMockPostbackJob({
+  }
+  // Every text and button title that went to Instagram in a test.
+  function sentWords() {
+    return [
+      mockSendPrivateReplyWithButton,
+      mockSendDirectMessageWithButton,
+      mockSendPrivateReplyWithLinkButton,
+      mockSendDirectMessageWithLinkButton,
+      mockSendPrivateReply,
+      mockSendDirectMessage,
+    ]
+      .flatMap((mock) => mock.mock.calls.map((call) => JSON.stringify(call.slice(3))))
+      .join(" ");
+  }
+  function messageJob() {
+    return {
+      name: "process-message",
+      data: {
         instagramAccountId: "ig_456",
-        userId: "commenter_999",
-        payload: "followcheck:auto_789",
-        followRecheck: true,
-        followRecheckAttempt: 2,
-      })
-    );
+        messageId: "mid_abc",
+        messageText: "can I get the LINK?",
+        senderId: "commenter_999",
+      },
+      id: "message_job_001",
+      attemptsMade: 0,
+    };
+  }
 
-    expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
-      META_AUTH,
-      "ig_456",
-      "commenter_999",
-      FOLLOW_PROMPT_FALLBACK,
-      FOLLOW_BUTTON_FALLBACK,
-      "followcheck:auto_789:retry"
-    );
-    const [, , , text, label] = mockSendDirectMessageWithButton.mock.calls[0];
-    expect(`${text} ${label}`).not.toMatch(/github|star/i);
+  describe("the follow request", () => {
+    beforeEach(() => {
+      mockGetUserFollowStatus.mockResolvedValue(false);
+    });
+
+    it("asks a commenter who does not follow with the neutral text and button, and warns once", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([withoutTexts]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        FOLLOW_PROMPT_FALLBACK,
+        FOLLOW_BUTTON_FALLBACK,
+        "followcheck:auto_789"
+      );
+      expect(builtInWarnings()).toEqual([[warning("follow request")]]);
+      expect(sentWords()).not.toMatch(/github|star/i);
+    });
+
+    it("asks again with it after the last re-check, and warns once", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(withoutTexts);
+
+      await getProcessor()(createMockPostbackJob(lastRecheck));
+
+      expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        FOLLOW_PROMPT_FALLBACK,
+        FOLLOW_BUTTON_FALLBACK,
+        "followcheck:auto_789:retry"
+      );
+      expect(builtInWarnings()).toEqual([[warning("follow request")]]);
+      expect(sentWords()).not.toMatch(/github|star/i);
+    });
+
+    it("asks with it after a DM keyword too, where it used to have a text of its own", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...withoutTexts, dmTriggerEnabled: true },
+      ]);
+
+      await getProcessor()(messageJob());
+
+      expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        FOLLOW_PROMPT_FALLBACK,
+        FOLLOW_BUTTON_FALLBACK,
+        "followcheck:auto_789"
+      );
+      expect(builtInWarnings()).toEqual([[warning("follow request")]]);
+      expect(sentWords()).not.toMatch(/github|star|Almost there/i);
+    });
+
+    it("takes only what the campaign lacks", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...withoutTexts, followPromptMessage: "Follow me first, {username}", followPromptButtonLabel: "  " },
+      ]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        "Follow me first, commenter_user",
+        FOLLOW_BUTTON_FALLBACK,
+        "followcheck:auto_789"
+      );
+      expect(builtInWarnings()).toEqual([[warning("follow request")]]);
+    });
+
+    it("warns about nothing for a campaign with its own follow request", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue({
+        ...withoutTexts,
+        followPromptMessage: "Follow me first",
+        followPromptButtonLabel: "Done 👍",
+      });
+
+      await getProcessor()(createMockPostbackJob(lastRecheck));
+
+      expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        "Follow me first",
+        "Done 👍",
+        "followcheck:auto_789:retry"
+      );
+      expect(builtInWarnings()).toEqual([]);
+    });
+
+    it("warns about nothing when the follow request was not sent", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([withoutTexts]);
+      mockSendPrivateReplyWithButton.mockRejectedValue(
+        new MetaApiError(10, undefined, undefined, "This message is sent outside of allowed window.")
+      );
+
+      await expect(getProcessor()(createMockJob())).rejects.toThrow();
+
+      expect(builtInWarnings()).toEqual([]);
+    });
+  });
+
+  describe("the link text", () => {
+    it("puts 👇 above the link button of a link DM that is only the link, and warns once", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([linkOnly]);
+
+      await getProcessor()(createMockJob());
+
+      expect(LINK_TEXT_FALLBACK).toBe("👇");
+      expect(mockSendPrivateReplyWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        LINK_TEXT_FALLBACK,
+        [expect.objectContaining({ url: expect.stringContaining("/r/abc123?r=") })]
+      );
+      expect(builtInWarnings()).toEqual([[warning("link text")]]);
+      expect(sentWords()).not.toMatch(/Here's your link|github|star/i);
+    });
+
+    it("does the same for the link after a tap", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(linkOnly);
+
+      await getProcessor()(createMockPostbackJob());
+
+      expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        LINK_TEXT_FALLBACK,
+        [expect.objectContaining({ url: expect.stringContaining("/r/abc123?r=") })]
+      );
+      expect(builtInWarnings()).toEqual([[warning("link text")]]);
+    });
+
+    it("warns about nothing when Meta refuses the button and the text alone carries the link", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([linkOnly]);
+      mockSendPrivateReplyWithLinkButton.mockRejectedValue(
+        new MetaApiError(100, undefined, undefined, "Unsupported message template")
+      );
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        expect.stringContaining(
+          `http://localhost:3000/r/abc123?r=${hashRecipientId(mockJobData.commenterId)}`
+        )
+      );
+      // The refused button message had the built-in text; the one that went
+      // out has none.
+      expect(mockSendPrivateReply.mock.calls[0][3]).not.toContain(LINK_TEXT_FALLBACK);
+      expect(builtInWarnings()).toEqual([]);
+    });
+
+    it("leaves a link DM with words of its own alone", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...mockAutomation, dmMessage: "Here it is {link}", trackedLinks: [link] },
+      ]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        "Here it is",
+        [expect.objectContaining({ url: expect.stringContaining("/r/abc123?r=") })]
+      );
+      expect(builtInWarnings()).toEqual([]);
+    });
   });
 });
 

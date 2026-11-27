@@ -9,6 +9,7 @@ import {
   OFFER_DELAY_HOURS,
   OFFER_LATE_START_HOURS,
 } from "@/lib/offers/schedule";
+import { renderMessageWithoutLink } from "@/lib/tracking/message";
 import {
   BUTTON_LABEL_MAX,
   BUTTON_TEXT_MAX,
@@ -37,6 +38,40 @@ export function offerRuleViolated(campaign: {
     Boolean(campaign.openingDmMessage?.trim()) &&
     Boolean(campaign.openingDmButtonLabel?.trim())
   );
+}
+
+// B9: the English messages double as the editor's translation keys.
+export const FOLLOW_PROMPT_RULE_MESSAGE =
+  "A follow request needs a text and a button label.";
+export const LINK_TEXT_RULE_MESSAGE =
+  "The link message needs some text besides the link.";
+
+/**
+ * B9: a follow-gated campaign brings its own follow request, text and
+ * button. The field it lacks first, or null when it has both or no follow
+ * gate. The worker's built-in request (lib/campaigns/fallback-texts.ts) is
+ * a last resort for campaigns stored before this rule. Takes a parsed body
+ * or a stored row merged with a partial update.
+ */
+export function missingFollowRequestField(campaign: {
+  requireFollow?: boolean | null;
+  followPromptMessage?: string | null;
+  followPromptButtonLabel?: string | null;
+}): "followPromptMessage" | "followPromptButtonLabel" | null {
+  if (!campaign.requireFollow) return null;
+  if (!campaign.followPromptMessage?.trim()) return "followPromptMessage";
+  if (!campaign.followPromptButtonLabel?.trim()) return "followPromptButtonLabel";
+  return null;
+}
+
+/**
+ * B9: a link DM without words besides {link}, as the worker renders it: its
+ * button message would go out with nothing but the built-in "👇" above the
+ * link. An empty text is the length check's to report.
+ */
+export function linkTextMissing(dmMessage: string | null | undefined): boolean {
+  if (!dmMessage) return false;
+  return renderMessageWithoutLink({ message: dmMessage }).trim() === "";
 }
 
 // Offer ids are cuids; the caps only bound the request.
@@ -157,6 +192,16 @@ export const createAutomationSchema = z
   .refine((d) => !offerRuleViolated(d), {
     message: OFFER_RULE_MESSAGE,
     path: ["offersEnabled"],
+  })
+  // B9: no built-in DM text for a new campaign.
+  .superRefine((d, ctx) => {
+    const field = missingFollowRequestField(d);
+    if (field) {
+      ctx.addIssue({ code: "custom", message: FOLLOW_PROMPT_RULE_MESSAGE, path: [field] });
+    }
+    if (linkTextMissing(d.dmMessage)) {
+      ctx.addIssue({ code: "custom", message: LINK_TEXT_RULE_MESSAGE, path: ["dmMessage"] });
+    }
   });
 
 /** A create body after validation, with every default filled in. */

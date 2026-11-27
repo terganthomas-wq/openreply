@@ -17,6 +17,10 @@ import {
 } from "@/lib/campaigns/create";
 import {
   createAutomationSchema,
+  FOLLOW_PROMPT_RULE_MESSAGE,
+  LINK_TEXT_RULE_MESSAGE,
+  linkTextMissing,
+  missingFollowRequestField,
   OFFER_RULE_MESSAGE,
   offerRuleViolated,
   updateAutomationSchema,
@@ -374,6 +378,37 @@ export async function PATCH(request: NextRequest) {
           formErrors: [],
           fieldErrors: { offersEnabled: [OFFER_RULE_MESSAGE] },
         },
+      },
+      { status: 400 }
+    );
+  }
+
+  // B9: the follow request and the link DM bring their own words, so the
+  // worker never needs a built-in text. Checked the same way: on the
+  // campaign as this update leaves it, and only when the body touches the
+  // follow request or the link DM, so a bare { isActive } toggle of a
+  // campaign saved before this rule still works.
+  const merged = { ...existing, ...automationData };
+  const ruleErrors: Record<string, string[]> = {};
+  if (
+    automationData.requireFollow !== undefined ||
+    automationData.followPromptMessage !== undefined ||
+    automationData.followPromptButtonLabel !== undefined ||
+    automationData.followPromptRetryMessage !== undefined ||
+    automationData.followPromptRetryButtonLabel !== undefined
+  ) {
+    const field = missingFollowRequestField(merged);
+    if (field) ruleErrors[field] = [FOLLOW_PROMPT_RULE_MESSAGE];
+  }
+  if (automationData.dmMessage !== undefined && linkTextMissing(merged.dmMessage)) {
+    ruleErrors.dmMessage = [LINK_TEXT_RULE_MESSAGE];
+  }
+  if (Object.keys(ruleErrors).length > 0) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Invalid input",
+        details: { formErrors: [], fieldErrors: ruleErrors },
       },
       { status: 400 }
     );
