@@ -980,15 +980,15 @@ Zernio. Die Diagnose zeigt Daten der ganzen Installation, deshalb sieht der
 Demo-Arbeitsbereich sie nie.
 
 **Einschalten** (erst kurz vor dem Video, Teil C, jeder Schritt mit
-Thomas' Go):
+deinem Go):
 
-1. Thomas erzeugt im Passwort-Manager ein Passwort mit mindestens 20
-   zufälligen Zeichen und trägt drei Zeilen selbst in
-   `meine-zugangsdaten.env` ein: `REVIEW_LOGIN_EMAIL` (eine Adresse, die
-   nicht `LOGIN_EMAIL` ist; sie braucht kein Postfach, die App schreibt ihr
-   nie), `REVIEW_LOGIN_PASSWORD` und `REVIEW_LOGIN_UNTIL` (letzter gültiger
-   Tag, `JJJJ-MM-TT`; geplantes Einreichen plus 10 Wochen). Claude sieht das
-   Passwort nie.
+1. Erzeuge im Passwort-Manager ein Passwort mit mindestens 20 zufälligen
+   Zeichen und trag drei Zeilen selbst in `meine-zugangsdaten.env` ein:
+   `REVIEW_LOGIN_EMAIL` (eine Adresse, die nicht `LOGIN_EMAIL` ist; sie
+   braucht kein Postfach, die App schreibt ihr nie), `REVIEW_LOGIN_PASSWORD`
+   und `REVIEW_LOGIN_UNTIL` (letzter gültiger Tag, `JJJJ-MM-TT`; geplantes
+   Einreichen plus 10 Wochen). Das Passwort steht nur dort und in Metas
+   Formular, nie in einem Chat.
 2. `vercel.env` und `worker.env` sichern (`cp … .vor-<thema>-<datum>`), dann
    im Ordner `openreply/`: `node deploy/make-env.mjs ../zugangsdaten`. Die
    Ausgabe zeigt „✓ Prüfer-Login an bis JJJJ-MM-TT“, nie Passwort oder Hash.
@@ -1005,17 +1005,17 @@ Thomas' Go):
 4. `/login` zeigt jetzt unter dem Login-Link das Feld „App review sign-in“.
    `/login?lang=en` öffnet die Anmeldeseite auf Englisch, für die
    Prüfanleitung.
-5. Thomas meldet sich einmal selbst als Prüfer an, **in einem privaten
+5. Melde dich einmal selbst als Prüfer an, **in einem privaten
    Fenster**: Eine Prüfer-Anmeldung in einem Browser, in dem du angemeldet
    bist, ersetzt deine Sitzung, und der Browser bleibt danach auf Englisch.
    Diese erste Anmeldung legt den Demo-Arbeitsbereich an.
 
-**Danach (Teil C).** Thomas verbindet in diesem Fenster das Demo-Konto. Im
+**Danach (Teil C).** Du verbindest in diesem Fenster das Demo-Konto. Im
 Meta-Fenster dabei nur das Demo-Portfolio, das Demo-Konto und die
 Demo-Seite wählen, nie deine eigene Seite oder dein Live-Konto. Wählst du
 dein Live-Konto doch, überspringt die App es: Es gehört zu deinem
-Arbeitsbereich und wird vom Demo-Arbeitsbereich aus nie geändert. Dann
-richtet Claude in diesem Fenster die Demo-Kampagne und die Texte ein.
+Arbeitsbereich und wird vom Demo-Arbeitsbereich aus nie geändert. Danach
+entstehen in diesem Fenster die Demo-Kampagne und ihre Texte.
 
 **Sitzungen.** Eine Prüfer-Sitzung hält höchstens 24 Stunden und nie über
 `REVIEW_LOGIN_UNTIL` hinaus (bis 23:59:59 UTC, in Berlin 00:59 oder 01:59
@@ -1088,9 +1088,9 @@ Abrufe pro Stunde und Konto), der Überblick (höchstens 12 Statistik-Abfragen
 alle 6 Stunden), die Seite *Kommentare* (Kommentare 60 Sekunden
 zwischengespeichert) und pro Sweep, also alle 30 Minuten, die Lesezugriffe
 des Demo-Kontos (Verbindungs-Check, Beitragsliste, Kommentare je Beitrag mit
-aktiver Kampagne; geschätzt 2 bis 4). Während Aufnahme und Prüfung schaut
-Claude in deine Diagnose, auch in den Demo-Bereich, und die Prüfanleitung
-bittet um einzelne Test-Kommentare.
+aktiver Kampagne; geschätzt 2 bis 4). Während Aufnahme und Prüfung deine
+Diagnose im Blick behalten, auch den Demo-Bereich; die Prüfanleitung bittet
+um einzelne Test-Kommentare.
 
 **Die Prüfer-Adresse bleibt draußen.** Einladungen an sie werden
 zurückgezogen, nie angenommen; das Team-Menü lehnt sie ab („This address is
@@ -1108,7 +1108,7 @@ Warnung in der Diagnose.
 **Ausschalten.** Das Datum ablaufen lassen, oder die drei Variablen in
 Vercel löschen und neu deployen. Jede Prüfer-Sitzung endet bei ihrer
 nächsten Anfrage, und mit ihr alle Prüfer-Zeilen in `Session`. Sofort und
-ohne Anfrage nur nach Thomas' OK mit
+ohne Anfrage nur nach deinem OK mit
 `DELETE FROM "Session" WHERE "sessionToken" LIKE 'rv1.%'`. Der
 Demo-Arbeitsbereich und das Demo-Konto bleiben für die jährliche
 Datenprüfung (D4); zum erneuten Einschalten reicht ein neues Datum.
