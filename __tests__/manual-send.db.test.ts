@@ -9,8 +9,10 @@
  * So the jobs run here on the real tables, several at once: a manual send,
  * the webhook's, the sweep's and the catch-up's jobs. Instagram, Redis (the
  * account pause), the queue, the usage counter and the hourly limiter are
- * replaced. Skipped without TEST_DATABASE_URL; each run builds its own
- * throwaway schema from prisma/migrations and drops it at the end.
+ * replaced. B5: the send route's refusal for an author who opted out or is
+ * paused reads the real contact and opt-out rows. Skipped without
+ * TEST_DATABASE_URL; each run builds its own throwaway schema from
+ * prisma/migrations and drops it at the end.
  */
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -33,6 +35,8 @@ const {
   mockSendCommentReply,
   mockGetUserFollowStatus,
   mockSendDirectMessage,
+  mockGetComment,
+  mockGetAllUserMedia,
 } = vi.hoisted(() => ({
   mockQueueAdd: vi.fn(),
   mockSendPrivateReply: vi.fn(),
@@ -40,6 +44,9 @@ const {
   mockSendCommentReply: vi.fn(),
   mockGetUserFollowStatus: vi.fn(),
   mockSendDirectMessage: vi.fn(),
+  // The send route's reads of the comment and the account's posts (B5).
+  mockGetComment: vi.fn(),
+  mockGetAllUserMedia: vi.fn(),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -55,6 +62,7 @@ vi.mock("@/lib/queue/client", () => ({
   FOLLOWUP_JOB_NAME: "process-followup",
   MESSAGE_JOB_NAME: "process-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
+  STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   OFFER_JOB_NAME: "process-offer",
   CATCH_UP_JOB_NAME: "process-catch-up",
   LOST_TAP_SEARCH_JOB_NAME: "process-lost-taps",
@@ -89,7 +97,18 @@ vi.mock("@/lib/meta/client", () => {
       this.name = "RateLimitError";
     }
   }
+  class PermissionError extends MetaApiError {
+    constructor(message: string) {
+      super(10, undefined, undefined, message);
+      this.name = "PermissionError";
+    }
+  }
   return {
+    // The send route (lib/comments/server.ts).
+    getComment: mockGetComment,
+    getAllUserMedia: mockGetAllUserMedia,
+    getLatestMediaComments: vi.fn(),
+    PermissionError,
     sendPrivateReply: mockSendPrivateReply,
     sendPrivateReplyWithButton: mockSendPrivateReplyWithButton,
     sendCommentReply: mockSendCommentReply,
@@ -124,7 +143,11 @@ vi.mock("@/lib/utils/rate-limiter", () => ({
   }),
   releaseDMSlot: async () => 0,
 }));
-vi.mock("@/lib/ops/worker-health", () => ({ recordWorkerAlert: vi.fn() }));
+vi.mock("@/lib/ops/worker-health", () => ({
+  recordWorkerAlert: vi.fn(),
+  // The send route asks whether the running worker knows manual sends.
+  runningWorkerLacks: async () => false,
+}));
 vi.mock("bullmq", () => ({
   Worker: function MockWorker(_name: string, processor: (job: unknown) => Promise<void>) {
     state.processor = processor;
@@ -137,6 +160,8 @@ vi.mock("bullmq", () => ({
 
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { MetaApiError } from "../lib/meta/client";
+import { sendCommentManually } from "../lib/comments/server";
+import { hashRecipientId } from "../lib/tracking/server";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const schema = `manual_send_${randomBytes(4).toString("hex")}`;
@@ -841,6 +866,86 @@ describe.skipIf(!databaseUrl)("manual sends from the Kommentare page on Postgres
     await tap("person_stranger", "mid_stranger");
     expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
     expect(await row("c_gate", "reveal:person_stranger")).toBeNull();
+  });
+
+  it("refuses a manual send for an author who opted out or asked for a person, and lets one through after the owner's own reply (B5)", async () => {
+    const HOUR = 60 * 60_000;
+    const author = "person_b5";
+    mockGetAllUserMedia.mockResolvedValue([{ id: "media_1" }]);
+    mockGetComment.mockImplementation(async (_context: unknown, commentId: string) => ({
+      id: commentId,
+      text: "kallt",
+      timestamp: new Date(NOW - HOUR).toISOString(),
+      from: { id: commentId === "m_b5_gone" ? "person_b5_gone" : author, username: "someone" },
+      media: { id: "media_1" },
+    }));
+    await state.db.contact.create({
+      data: {
+        id: "contact_b5",
+        workspaceId: "workspace",
+        instagramAccountId: "account",
+        igsid: author,
+        recipientHash: hashRecipientId(author),
+        automationStoppedAt: new Date(NOW - HOUR),
+      },
+    });
+    const send = (commentId: string) =>
+      sendCommentManually({
+        workspaceId: "workspace",
+        commentId,
+        automationId: "c_guide",
+        publicReply: false,
+        now: NOW,
+      });
+
+    expect(await send("m_b5")).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: "contact_stopped",
+      contactId: "contact_b5",
+    });
+
+    // Asked for a person: paused until the pause ends.
+    const until = new Date(NOW + 72 * HOUR);
+    await state.db.contact.update({
+      where: { id: "contact_b5" },
+      data: { automationStoppedAt: null, automationPausedUntil: until, automationPauseReason: "HUMAN_REQUESTED" },
+    });
+    expect(await send("m_b5")).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: "contact_paused",
+      pausedUntil: until.toISOString(),
+      contactId: "contact_b5",
+    });
+
+    // An opt-out that outlived an earlier connection, without a contact here.
+    await state.db.conversationOptOut.create({
+      data: {
+        workspaceId: "workspace",
+        businessInstagramId: ACCOUNT,
+        recipientHash: hashRecipientId("person_b5_gone"),
+        stoppedAt: new Date(NOW - 9 * HOUR),
+      },
+    });
+    const gone = await send("m_b5_gone");
+    expect(gone).toMatchObject({ ok: false, status: 409, reason: "contact_stopped" });
+    expect(gone).not.toHaveProperty("contactId");
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+
+    // The owner's own reply pauses only what the app starts itself.
+    await state.db.contact.update({
+      where: { id: "contact_b5" },
+      data: { automationPauseReason: "OWNER_REPLIED" },
+    });
+    expect(await send("m_b5")).toMatchObject({ ok: true });
+    expect(mockQueueAdd).toHaveBeenCalledTimes(1);
+    expect(mockQueueAdd.mock.calls[0][1]).toMatchObject({
+      commentId: "m_b5",
+      commenterId: author,
+      source: "MANUAL",
+      forceAutomationId: "c_guide",
+    });
   });
 
   it("sends nothing for a campaign that was deleted meanwhile, and says so", async () => {

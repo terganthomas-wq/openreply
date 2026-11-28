@@ -37,6 +37,14 @@
  * Meta's usage (the catch-up's pace, lib/queue/send-pacing.ts): the catch-up
  * reads every post since the incident began and spaces the DMs 2.5 minutes
  * apart, and the sweep would queue the same comments again all at once.
+ *
+ * B5 (Meta submission plan, part B): comments of a person whose state keeps
+ * every answer back are not queued: a stop (their opt-out records included,
+ * which outlive a reconnect), and a pause they asked for or the owner set.
+ * One read per account and sweep. A pause after the owner's own reply does
+ * not count (the worker answers such comments), and once a pause has ended,
+ * the next sweep answers a comment still within its 72 hours. The worker
+ * checks the state itself before it sends; this only spares the jobs.
  */
 
 import { matchCommentToCampaign } from "@/lib/automation/comment-match";
@@ -50,6 +58,7 @@ import {
   isMetaThrottle,
 } from "@/lib/instagram/delivery-errors";
 import { prisma } from "@/lib/db/client";
+import { hashRecipientId } from "@/lib/tracking/server";
 import { SWEEP_LIMIT_EVENT } from "@/lib/ops/event-details";
 import { checkAccountPause, formatPauseTime } from "@/lib/queue/account-pause";
 import { COMMENT_JOB_NAME, getDMQueue } from "@/lib/queue/client";
@@ -104,6 +113,8 @@ interface SweepStat {
   keywords: string;
   matched: number;
   alreadyReplied: number;
+  /** B5: comments of people who opted out or are paused. */
+  keptBack?: number;
   enqueued: number;
   errors: string[];
   // A read Meta refused with a request limit. It ends the sweep and is
@@ -157,6 +168,8 @@ export async function reconcileComments(): Promise<void> {
   const pauses = new Map<string, number | null>();
   // Accounts whose catch-up after a lost connection holds the sweep back.
   const catchingUp = new Map<string, boolean>();
+  // B5: each account's people whose comments get no answer now, read once.
+  const keptBack = new Map<string, KeptBackAuthors>();
 
   for (const automation of automations) {
     const account = automation.instagramAccount;
@@ -184,11 +197,18 @@ export async function reconcileComments(): Promise<void> {
     }
     if (pausedUntil !== null) continue;
 
+    let authors = keptBack.get(account.id);
+    if (authors === undefined) {
+      authors = await keptBackAuthors(account);
+      keptBack.set(account.id, authors);
+    }
+
     const stat = await sweepCampaign({
       automation: automation,
       sinceMs: sinceMs,
       tokenCache: tokenCache,
       reads: reads,
+      keptBack: authors,
     }).catch(
       (error): SweepStat => ({
         campaign: automation.name,
@@ -207,6 +227,66 @@ export async function reconcileComments(): Promise<void> {
       return;
     }
   }
+}
+
+/** B5: who gets no answer now, by IGSID (their contact) or by opt-out record. */
+export interface KeptBackAuthors {
+  igsids: ReadonlySet<string>;
+  /** hashRecipientId of people with an opt-out record (ConversationOptOut). */
+  recipientHashes: ReadonlySet<string>;
+}
+
+const NO_KEPT_BACK: KeptBackAuthors = { igsids: new Set(), recipientHashes: new Set() };
+
+/**
+ * The account's people whose comments the worker would not answer now: its
+ * contacts that are stopped or paused by a hand-off or by the owner, and the
+ * opt-out records of its business id (they outlive a reconnect, which gives
+ * the account a new row and new contacts). Two queries per account and
+ * sweep, both on an index. A failed read keeps nobody back: the worker
+ * checks again before it sends.
+ */
+export async function keptBackAuthors(account: {
+  id: string;
+  instagramId: string;
+  workspaceId: string;
+}): Promise<KeptBackAuthors> {
+  try {
+    const [contacts, optOuts] = await Promise.all([
+      prisma.contact.findMany({
+        where: {
+          instagramAccountId: account.id,
+          OR: [
+            { automationStoppedAt: { not: null } },
+            {
+              automationPausedUntil: { gt: new Date() },
+              automationPauseReason: { in: ["HUMAN_REQUESTED", "OWNER_PAUSED"] },
+            },
+          ],
+        },
+        select: { igsid: true },
+      }),
+      prisma.conversationOptOut.findMany({
+        where: { workspaceId: account.workspaceId, businessInstagramId: account.instagramId },
+        select: { recipientHash: true },
+      }),
+    ]);
+    return {
+      igsids: new Set(contacts.map((contact) => contact.igsid)),
+      recipientHashes: new Set(optOuts.map((optOut) => optOut.recipientHash)),
+    };
+  } catch (error) {
+    console.warn(
+      "[Sweep] Could not read who opted out or is paused; the worker checks before it sends:",
+      errMessage(error)
+    );
+    return NO_KEPT_BACK;
+  }
+}
+
+export function isKeptBack(authors: KeptBackAuthors, authorId: string): boolean {
+  if (authors.igsids.has(authorId)) return true;
+  return authors.recipientHashes.size > 0 && authors.recipientHashes.has(hashRecipientId(authorId));
 }
 
 /**
@@ -301,6 +381,7 @@ async function sweepCampaign({
   sinceMs,
   tokenCache,
   reads,
+  keptBack = NO_KEPT_BACK,
 }: {
   automation: {
     id: string;
@@ -326,6 +407,7 @@ async function sweepCampaign({
   sinceMs: number;
   tokenCache: Map<string, InstagramContext | null>;
   reads: SweepReads;
+  keptBack?: KeptBackAuthors;
 }): Promise<SweepStat> {
   const account = automation.instagramAccount;
   const stat: SweepStat = {
@@ -422,6 +504,11 @@ async function sweepCampaign({
       );
       if (ownerReplied) {
         stat.alreadyReplied += 1;
+        return false;
+      }
+      // B5: a person who opted out or is paused gets no answer now.
+      if (isKeptBack(keptBack, authorId)) {
+        stat.keptBack = (stat.keptBack ?? 0) + 1;
         return false;
       }
       return true;

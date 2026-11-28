@@ -54,6 +54,17 @@ const {
     },
     contactTag: {
       createMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    // B5: opt-outs that outlive the account row (lib/conversation/automation-state.ts).
+    conversationOptOut: {
+      findUnique: vi.fn(),
+      createMany: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    workspace: {
+      findUnique: vi.fn(),
     },
     contactOffer: {
       findUnique: vi.fn(),
@@ -154,6 +165,7 @@ vi.mock("@/lib/queue/client", () => ({
   POSTBACK_JOB_NAME: "process-postback",
   FOLLOWUP_JOB_NAME: "process-followup",
   MESSAGE_JOB_NAME: "process-message",
+  STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
   OFFER_JOB_NAME: "process-offer",
   CATCH_UP_JOB_NAME: "process-catch-up",
@@ -177,6 +189,11 @@ vi.mock("../lib/offers/worker", async (importOriginal) => {
     processOfferTap: vi.fn(actual.processOfferTap),
   };
 });
+
+// B5: the hand-off e-mail has tests of its own (handoff-email.test.ts);
+// here only whether and with what the worker sends it.
+const { mockSendHandoffMail } = vi.hoisted(() => ({ mockSendHandoffMail: vi.fn() }));
+vi.mock("@/lib/ops/handoff-mail", () => ({ sendHandoffMail: mockSendHandoffMail }));
 
 // The catch-up after a lost connection has tests of its own
 // (connection-catch-up.test.ts); here only that the worker hands it its job.
@@ -222,6 +239,11 @@ import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
 import { unsentMarkerKey } from "../lib/conversation/unsent";
+import {
+  BLOCKED_PAUSED_MESSAGE,
+  BLOCKED_STOPPED_MESSAGE,
+} from "../lib/conversation/automation-block";
+import { controlsPrefill, PREFILL_CONFIRMATIONS } from "../lib/conversation/controls";
 import { FakeRedis } from "./helpers/fake-redis";
 import {
   FOLLOW_BUTTON_FALLBACK,
@@ -368,6 +390,14 @@ beforeEach(() => {
   mockPrisma.contact.updateMany.mockReset().mockResolvedValue({ count: 1 });
   mockPrisma.contact.findUnique.mockReset().mockResolvedValue(null);
   mockPrisma.contactTag.createMany.mockReset().mockResolvedValue({ count: 1 });
+  mockPrisma.contactTag.deleteMany.mockReset().mockResolvedValue({ count: 0 });
+  // B5: nobody opted out before a reconnect.
+  mockPrisma.conversationOptOut.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.conversationOptOut.createMany.mockReset().mockResolvedValue({ count: 1 });
+  mockPrisma.conversationOptOut.updateMany.mockReset().mockResolvedValue({ count: 0 });
+  mockPrisma.conversationOptOut.deleteMany.mockReset().mockResolvedValue({ count: 0 });
+  mockPrisma.workspace.findUnique.mockReset().mockResolvedValue(null);
+  mockSendHandoffMail.mockReset().mockResolvedValue("sent");
   mockPrisma.contactOffer.findUnique.mockReset().mockResolvedValue(null);
   mockPrisma.contactOffer.findFirst.mockReset().mockResolvedValue(null);
   mockPrisma.contactOffer.findMany.mockReset().mockResolvedValue([]);
@@ -3194,9 +3224,10 @@ describe("DM Worker — contacts", () => {
 
     await getProcessor()(inboundDmJob());
 
+    // With its workspace's conversation controls (B5), in the same lookup.
     expect(mockPrisma.instagramAccount.findUnique).toHaveBeenCalledWith({
       where: { instagramId: "ig_456" },
-      select: { id: true, workspaceId: true },
+      include: { workspace: { select: { conversationControls: true } } },
     });
     expect(mockSendDirectMessage).not.toHaveBeenCalled();
   });
@@ -3241,9 +3272,10 @@ describe("DM Worker — contacts", () => {
 
     await getProcessor()(textlessDmJob());
 
+    // With its workspace's conversation controls (B5), in the same lookup.
     expect(mockPrisma.instagramAccount.findUnique).toHaveBeenCalledWith({
       where: { instagramId: "ig_456" },
-      select: { id: true, workspaceId: true },
+      include: { workspace: { select: { conversationControls: true } } },
     });
     expect(mockPrisma.contact.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -5048,9 +5080,12 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
       expect(mockGetUserFollowStatus).not.toHaveBeenCalled();
       expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
       expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
-      // Not even the name is looked up; the tap is recorded on the contact,
-      // where its window is read from.
-      expect(mockPrisma.contact.findUnique).not.toHaveBeenCalled();
+      // Not even the name is looked up (only the person's B5 state is
+      // read); the tap is recorded on the contact, where its window is read
+      // from.
+      expect(mockPrisma.contact.findUnique).not.toHaveBeenCalledWith(
+        expect.objectContaining({ select: { username: true } })
+      );
       expect(mockPrisma.contact.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           create: expect.objectContaining({ lastInteractionAt: new Date(TAPPED) }),
@@ -5854,7 +5889,14 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
       expect(mockPrisma.contact.findUnique).toHaveBeenCalledTimes(1);
       expect(mockPrisma.contact.findUnique).toHaveBeenCalledWith({
         where: { ...CONTACT_KEY, workspaceId: "workspace_123" },
-        select: { id: true, lastInteractionAt: true },
+        select: {
+          id: true,
+          lastInteractionAt: true,
+          // B5: the person's state, read in the same lookup.
+          automationPausedUntil: true,
+          automationPauseReason: true,
+          automationStoppedAt: true,
+        },
       });
       expect(pauseCopies()).toEqual([
         [
@@ -6241,7 +6283,14 @@ describe("DM Worker — read fallback and follow-up only inside the messaging wi
   // workspace.
   const WINDOW_LOOKUP = {
     where: { ...CONTACT_KEY, workspaceId: "workspace_123" },
-    select: { id: true, lastInteractionAt: true },
+    select: {
+          id: true,
+          lastInteractionAt: true,
+          // B5: the person's state, read in the same lookup.
+          automationPausedUntil: true,
+          automationPauseReason: true,
+          automationStoppedAt: true,
+        },
   };
   const closedWindows = [
     { label: "no contact", contact: null },
@@ -6893,5 +6942,684 @@ describe("DM Worker — a DM its sender unsent", () => {
 
     expect(mockPrisma.instagramAccount.findUnique).not.toHaveBeenCalled();
     expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("DM Worker — B5: the path to a person, the stop word and the pauses", () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const NOW = Date.parse("2026-11-27T12:00:00.000Z");
+  const MESSAGE_TIME = NOW - 2000;
+  const TAPPED = NOW - 1000;
+  const PAUSE_KEY = "meta:pause:ig_456";
+  // The account row as a campaign loads it.
+  const ACCOUNT_ROW = {
+    id: "ig_account_row_1",
+    workspaceId: "workspace_123",
+    instagramId: "ig_456",
+    username: "studio",
+    provider: "META",
+    metaLogin: "INSTAGRAM",
+    zernioAccountId: null,
+    accessToken: "encrypted_token_abc",
+    connectionLostAt: null,
+  };
+  // The texts saved with the German proposals (plan question Q2).
+  const SAVED = controlsPrefill("de");
+  const campaign = (controls: unknown = SAVED) => ({
+    ...dmTriggerCampaign,
+    instagramAccount: ACCOUNT_ROW,
+    workspace: { id: "workspace_123", conversationControls: controls },
+  });
+  const sha = (parts: unknown[]) =>
+    createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  const tapClaim = (tapId: string) =>
+    sha(["ig_account_row_1", "auto_789", "commenter_999", tapId]);
+  let redis: FakeRedis;
+
+  /** The person's contact as every lookup returns it. */
+  function contact(state: Record<string, unknown> = {}) {
+    const row = {
+      id: "contact_1",
+      username: "reader",
+      lastInteractionAt: new Date(MESSAGE_TIME),
+      automationPausedUntil: null,
+      automationPauseReason: null,
+      automationStoppedAt: null,
+      ...state,
+    };
+    mockPrisma.contact.upsert.mockResolvedValue(row);
+    mockPrisma.contact.findUnique.mockResolvedValue({ ...row, handoffMailSentAt: null });
+    return row;
+  }
+
+  function dm(text: string, data: Record<string, unknown> = {}) {
+    return {
+      name: "process-message",
+      data: {
+        instagramAccountId: "ig_456",
+        accountConnectionId: "ig_account_row_1",
+        messageId: "mid_control",
+        messageText: text,
+        senderId: "commenter_999",
+        ...data,
+      },
+      id: "message_job_b5",
+      attemptsMade: 0,
+      timestamp: MESSAGE_TIME,
+    };
+  }
+
+  function events(kind: string) {
+    return mockPrisma.operationalEvent.create.mock.calls
+      .map(([args]) => (args as { data: { message: string; level: string; payload?: { kind?: string } } }).data)
+      .filter((data) => data.payload?.kind === kind);
+  }
+
+  function eventMessages() {
+    return mockPrisma.operationalEvent.create.mock.calls.map(
+      ([args]) => (args as { data: { message: string } }).data.message
+    );
+  }
+
+  function anySends() {
+    return (
+      mockSendDirectMessage.mock.calls.length +
+      mockSendDirectMessageWithLinkButton.mock.calls.length +
+      mockSendDirectMessageWithButton.mock.calls.length +
+      mockSendPrivateReply.mock.calls.length +
+      mockSendPrivateReplyWithButton.mock.calls.length +
+      mockSendPrivateReplyWithLinkButton.mock.calls.length
+    );
+  }
+
+  function heldCopies() {
+    return mockQueueAdd.mock.calls.filter(([, , opts]) => String(opts?.jobId).includes("_held_"));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    vi.stubEnv("DEFAULT_LOCALE", "de");
+    redis = new FakeRedis();
+    vi.mocked(getRedisConnection).mockReturnValue(redis as never);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    mockPrisma.automation.findMany.mockResolvedValue([campaign()]);
+    contact();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  describe("a control word in a DM", () => {
+    it("pauses automated messages for 72 hours on a hand-off word, tags, e-mails and confirms once; no campaign answers it", async () => {
+      await getProcessor()(dm("Mensch!"));
+
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: { id: "contact_1" },
+        data: { humanRequestedAt: new Date(MESSAGE_TIME) },
+      });
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: { id: "contact_1", automationPausedUntil: null, automationPauseReason: null },
+        data: {
+          automationPausedUntil: new Date(MESSAGE_TIME + 72 * HOUR),
+          automationPauseReason: "HUMAN_REQUESTED",
+        },
+      });
+      expect(mockPrisma.contactTag.createMany).toHaveBeenCalledWith({
+        data: [{ workspaceId: "workspace_123", contactId: "contact_1", tag: "Mensch gewünscht" }],
+        skipDuplicates: true,
+      });
+      expect(mockSendHandoffMail).toHaveBeenCalledTimes(1);
+      expect(mockSendHandoffMail.mock.calls[0][0]).toEqual({
+        contactId: "contact_1",
+        account: { id: "ig_account_row_1", workspaceId: "workspace_123", username: "studio" },
+        person: "reader",
+        requestedAt: new Date(MESSAGE_TIME),
+        pausedUntil: new Date(MESSAGE_TIME + 72 * HOUR),
+        tag: "Mensch gewünscht",
+        confirmation: true,
+      });
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendDirectMessage).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        PREFILL_CONFIRMATIONS.de.handoff
+      );
+      // No campaign answers the word, and nothing is written to the DM log.
+      expect(mockMatchKeywords).not.toHaveBeenCalled();
+      expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+      expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+      expect(events("handoff")).toHaveLength(1);
+      expect(JSON.stringify(events("handoff"))).not.toContain("Mensch!");
+    });
+
+    it("stops on a stop word: the stop, its opt-out record and tag, the open offers and the queued follow-up and read fallback; and confirms", async () => {
+      mockPrisma.automation.findMany.mockImplementation(async (args: { where?: { OR?: unknown } } = {}) =>
+        args.where?.OR
+          ? [{ id: "auto_followup", followUpEnabled: true, openingDmEnabled: true }]
+          : [campaign()]
+      );
+      mockPrisma.contactOffer.findMany.mockResolvedValue([{ id: "co_open" }]);
+
+      await getProcessor()(dm("STOP!!!"));
+
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "contact_1",
+          OR: [
+            { automationStoppedAt: null },
+            { automationStoppedAt: { gt: new Date(MESSAGE_TIME) } },
+          ],
+        },
+        data: { automationStoppedAt: new Date(MESSAGE_TIME) },
+      });
+      expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            workspaceId: "workspace_123",
+            businessInstagramId: "ig_456",
+            recipientHash: hashRecipientId("commenter_999"),
+            stoppedAt: new Date(MESSAGE_TIME),
+          },
+        ],
+        skipDuplicates: true,
+      });
+      expect(mockPrisma.contactTag.createMany).toHaveBeenCalledWith({
+        data: [{ workspaceId: "workspace_123", contactId: "contact_1", tag: "Abgemeldet" }],
+        skipDuplicates: true,
+      });
+      expect(mockPrisma.contactOffer.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ["co_open"] }, sentAt: null, stoppedAt: null },
+        data: { stoppedAt: expect.any(Date), stopReason: "CONTACT_STOPPED" },
+      });
+      expect(mockQueueRemove.mock.calls.map(([id]) => id)).toEqual([
+        "offer_co_open_reminder",
+        "followup_auto_followup_commenter_999",
+        "read_fallback_ig_456_commenter_999_auto_followup",
+      ]);
+      expect(mockSendDirectMessage).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        PREFILL_CONFIRMATIONS.de.stop
+      );
+      expect(mockSendHandoffMail).not.toHaveBeenCalled();
+      expect(events("opt-out")).toHaveLength(1);
+    });
+
+    it("lifts a stop on a start word, with its record and tag, and confirms", async () => {
+      contact({ automationStoppedAt: new Date(NOW - 5 * HOUR) });
+
+      await getProcessor()(dm("START"));
+
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: { id: "contact_1" },
+        data: { automationStoppedAt: null },
+      });
+      expect(mockPrisma.conversationOptOut.deleteMany).toHaveBeenCalledWith({
+        where: {
+          workspaceId: "workspace_123",
+          businessInstagramId: "ig_456",
+          recipientHash: hashRecipientId("commenter_999"),
+        },
+      });
+      expect(mockPrisma.contactTag.deleteMany).toHaveBeenCalledWith({
+        where: { contactId: "contact_1", tag: "Abgemeldet" },
+      });
+      expect(mockSendDirectMessage).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        PREFILL_CONFIRMATIONS.de.start
+      );
+      expect(events("opt-in")).toHaveLength(1);
+    });
+
+    it("lets a start word from someone who is not stopped go on as any DM", async () => {
+      await getProcessor()(dm("start"));
+
+      expect(mockPrisma.conversationOptOut.deleteMany).not.toHaveBeenCalled();
+      expect(mockMatchKeywords).toHaveBeenCalled();
+      // The DM-trigger campaign answers it like any keyword DM.
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendDirectMessage.mock.calls[0][3]).toContain("https://example.com");
+    });
+
+    it("confirms nothing while no text is saved, and pauses all the same", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([campaign(null)]);
+
+      await getProcessor()(dm("human"));
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { automationPausedUntil: new Date(MESSAGE_TIME + 72 * HOUR), automationPauseReason: "HUMAN_REQUESTED" },
+        })
+      );
+      // The built-in tag in the installation's language; the e-mail says no confirmation goes out.
+      expect(mockSendHandoffMail.mock.calls[0][0]).toMatchObject({ tag: "Mensch gewünscht", confirmation: false });
+    });
+
+    it("sends at most one confirmation per word in 10 minutes, and records the state each time", async () => {
+      await getProcessor()(dm("Stopp"));
+      await getProcessor()(dm("stopp bitte", { messageId: "mid_second" }));
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(2);
+      expect(redis.pttl("control_ack:ig_account_row_1:commenter_999:stop")).toBe(10 * MINUTE);
+    });
+
+    it("holds the confirmation for the account's pause; the copy sends it and records nothing again", async () => {
+      await redis.set(PAUSE_KEY, String(NOW + 10 * MINUTE), "PX", 10 * MINUTE);
+
+      await getProcessor()(dm("Stopp"));
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(1);
+      const copies = mockQueueAdd.mock.calls.filter(([, , opts]) => String(opts?.jobId).includes("_pause_"));
+      expect(copies).toHaveLength(1);
+      const [name, data, opts] = copies[0];
+      expect(name).toBe("process-message");
+      expect(opts.jobId).toBe(`message_ig_456_${Buffer.from("mid_control").toString("base64url")}_pause_1`);
+      expect(data).toMatchObject({ control: "stop", pauseRequeue: 1, receivedAt: MESSAGE_TIME });
+
+      // The copy, after the pause: the person is stopped by now.
+      await redis.del(PAUSE_KEY);
+      contact({ automationStoppedAt: new Date(MESSAGE_TIME) });
+      mockPrisma.conversationOptOut.createMany.mockClear();
+      await getProcessor()({ name, data, id: opts.jobId, attemptsMade: 0, timestamp: NOW });
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendDirectMessage.mock.calls[0][3]).toBe(PREFILL_CONFIRMATIONS.de.stop);
+      expect(mockPrisma.conversationOptOut.createMany).not.toHaveBeenCalled();
+      expect(mockMatchKeywords).not.toHaveBeenCalled();
+    });
+
+    it("confirms nothing for a copy of a start word once the person stopped again", async () => {
+      contact({ automationStoppedAt: new Date(NOW - MINUTE) });
+
+      await getProcessor()(dm("start", { control: "start", pauseRequeue: 1 }));
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.conversationOptOut.deleteMany).not.toHaveBeenCalled();
+      expect(mockMatchKeywords).not.toHaveBeenCalled();
+    });
+
+    it("logs a confirmation Instagram refuses and never sends it again", async () => {
+      mockSendDirectMessage.mockRejectedValueOnce(
+        new MetaApiError(10, undefined, undefined, "(#10) This message is sent outside of allowed window.")
+      );
+
+      await expect(getProcessor()(dm("Stopp"))).resolves.toBeUndefined();
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+      expect(eventMessages()).toContainEqual(expect.stringMatching(/^Confirmation of a stop word not sent/));
+      // The stop itself is recorded.
+      expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("records a stop word written in standby, without a confirmation, a campaign answer or a window", async () => {
+      mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+        ...ACCOUNT_ROW,
+        workspace: { conversationControls: SAVED },
+      });
+
+      await getProcessor()({ ...dm("Stopp"), name: "process-standby-message" });
+
+      expect(mockPrisma.contact.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ create: expect.objectContaining({ lastInteractionAt: null }) })
+      );
+      expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(1);
+      expect(anySends()).toBe(0);
+      expect(mockMatchKeywords).not.toHaveBeenCalled();
+      expect(events("opt-out")[0].payload).toMatchObject({ standby: true });
+    });
+
+    it("answers nothing else written in standby, and records nobody", async () => {
+      mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+        ...ACCOUNT_ROW,
+        workspace: { conversationControls: SAVED },
+      });
+
+      await getProcessor()({ ...dm("LINK please"), name: "process-standby-message" });
+
+      expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
+      expect(anySends()).toBe(0);
+      expect(mockMatchKeywords).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a DM keyword", () => {
+    it("of a stopped person gets no answer; the DM is still recorded", async () => {
+      contact({ automationStoppedAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(dm("can I get the LINK"));
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.contact.upsert).toHaveBeenCalled();
+      expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+    });
+
+    it("of a person paused after the owner's reply is answered (plan S7 amendment A)", async () => {
+      contact({ automationPausedUntil: new Date(NOW + 6 * HOUR), automationPauseReason: "OWNER_REPLIED" });
+
+      await getProcessor()(dm("can I get the LINK"));
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a keyword comment", () => {
+    it.each(["WEBHOOK", "POLLING", "RECOVERY"])(
+      "from a stopped person (%s) gets nothing, uses no attempt and writes no row",
+      async (source) => {
+        contact({ automationStoppedAt: new Date(NOW - HOUR) });
+
+        await getProcessor()(createMockJob({ ...mockJobData, source }));
+
+        expect(anySends()).toBe(0);
+        expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+        expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+        expect(mockPrisma.dmLog.create).not.toHaveBeenCalled();
+        expect(events("comment-kept-back")).toHaveLength(1);
+        expect(events("comment-kept-back")[0].message).toBe(
+          "Comment not answered: the person opted out of automated messages"
+        );
+      }
+    );
+
+    it("from someone who asked for a person waits for the sweep after the pause", async () => {
+      contact({ automationPausedUntil: new Date(NOW + 72 * HOUR), automationPauseReason: "HUMAN_REQUESTED" });
+
+      await getProcessor()(createMockJob());
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it("gets its DM during a pause after the owner's reply (plan S7 amendment A)", async () => {
+      contact({ automationPausedUntil: new Date(NOW + 6 * HOUR), automationPauseReason: "OWNER_REPLIED" });
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+    });
+
+    it("from someone whose pause has run out is answered again", async () => {
+      contact({ automationPausedUntil: new Date(NOW - MINUTE), automationPauseReason: "HUMAN_REQUESTED" });
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+    });
+
+    it("sent by hand to a paused person is logged FAILED with the reason, without an attempt", async () => {
+      contact({ automationPausedUntil: new Date(NOW + 72 * HOUR), automationPauseReason: "OWNER_PAUSED" });
+      mockPrisma.automation.findFirst.mockResolvedValue(mockAutomation);
+
+      await getProcessor()(
+        createMockJob({ ...mockJobData, source: "MANUAL", forceAutomationId: "auto_789", publicReplyOverride: false })
+      );
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+        where: {
+          automationId: "auto_789",
+          commentId: "comment_555",
+          status: { not: "SENT" },
+          dmDeliveryUnconfirmed: false,
+        },
+        data: { status: "FAILED", errorMessage: BLOCKED_PAUSED_MESSAGE },
+      });
+      expect(JSON.stringify(mockPrisma.dmLog.updateMany.mock.calls)).not.toContain("attempts");
+    });
+
+    it("from someone who opted out before a reconnect gets nothing, and the contact shows the stop again", async () => {
+      const stoppedAt = new Date(NOW - 30 * 24 * HOUR);
+      mockPrisma.conversationOptOut.findUnique.mockResolvedValue({ stoppedAt });
+
+      await getProcessor()(createMockJob());
+
+      expect(mockPrisma.conversationOptOut.findUnique).toHaveBeenCalledWith({
+        where: {
+          workspaceId_businessInstagramId_recipientHash: {
+            workspaceId: "workspace_123",
+            businessInstagramId: "ig_456",
+            recipientHash: hashRecipientId("commenter_999"),
+          },
+        },
+        select: { stoppedAt: true },
+      });
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: { id: "contact_1", automationStoppedAt: null },
+        data: { automationStoppedAt: stoppedAt },
+      });
+      expect(mockPrisma.contactTag.createMany).toHaveBeenCalledWith({
+        data: [{ workspaceId: "workspace_123", contactId: "contact_1", tag: "Abgemeldet" }],
+        skipDuplicates: true,
+      });
+    });
+  });
+
+  describe("a button tap", () => {
+    function tapJob(data: Record<string, unknown> = {}) {
+      return {
+        ...createMockPostbackJob({
+          instagramAccountId: "ig_456",
+          userId: "commenter_999",
+          payload: "reveal:auto_789",
+          mid: "mid_tap",
+          ...data,
+        }),
+        timestamp: TAPPED,
+      };
+    }
+
+    beforeEach(() => {
+      mockPrisma.automation.findFirst.mockResolvedValue({ ...mockAutomation, requireFollow: true });
+    });
+
+    it.each([
+      ["a tap on the opening DM", { payload: "followcheck:auto_789:open" }],
+      ["a follow re-check", { payload: "followcheck:auto_789", followRecheck: true, followRecheckAttempt: 1, tappedAt: TAPPED }],
+      ["a lost tap the A2 search found", { lostTap: true, tappedAt: TAPPED }],
+      ["a copy for the account's pause", { pauseRequeue: 1, tapId: "mid_tap", tappedAt: TAPPED }],
+    ])("of a stopped person (%s) asks Instagram nothing and sends nothing", async (_label, data) => {
+      contact({ automationStoppedAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(tapJob(data));
+
+      expect(mockGetUserFollowStatus).not.toHaveBeenCalled();
+      expect(mockGetUserUsername).not.toHaveBeenCalled();
+      expect(mockLostTapAnswered).not.toHaveBeenCalled();
+      expect(anySends()).toBe(0);
+      expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+      expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+    });
+
+    it("settles a link that waited for the account's pause FAILED with the reason", async () => {
+      contact({ automationStoppedAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(tapJob({ pauseRequeue: 1, tapId: "mid_tap", tappedAt: TAPPED }));
+
+      expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+        where: { automationId: "auto_789", commentId: "reveal:commenter_999", status: "PENDING" },
+        data: { status: "FAILED", errorMessage: BLOCKED_STOPPED_MESSAGE },
+      });
+    });
+
+    it("waits for a one-hour hand-off pause as a copy with the same claim, and is recorded with its time", async () => {
+      contact({ automationPausedUntil: new Date(NOW + HOUR), automationPauseReason: "HUMAN_REQUESTED" });
+
+      await getProcessor()(tapJob());
+
+      expect(anySends()).toBe(0);
+      expect(heldCopies()).toEqual([
+        [
+          "process-postback",
+          expect.objectContaining({ tappedAt: TAPPED, tapId: "mid_tap", heldRequeue: 1 }),
+          {
+            jobId: `postback_${tapClaim("mid_tap")}_held_1`,
+            delay: expect.any(Number),
+            removeOnComplete: true,
+          },
+        ],
+      ]);
+      const delay = heldCopies()[0][2].delay as number;
+      expect(delay).toBeGreaterThanOrEqual(HOUR);
+      expect(delay).toBeLessThan(HOUR + MINUTE);
+      expect(mockPrisma.contact.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ create: expect.objectContaining({ lastInteractionAt: new Date(TAPPED) }) })
+      );
+    });
+
+    it("is answered during a pause after the owner's reply (plan S7 amendment A)", async () => {
+      contact({ automationPausedUntil: new Date(NOW + 6 * HOUR), automationPauseReason: "OWNER_REPLIED" });
+      mockPrisma.automation.findFirst.mockResolvedValue(mockAutomation);
+
+      await getProcessor()(tapJob());
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(heldCopies()).toHaveLength(0);
+    });
+
+    it("lets a read fallback, the app's own message, wait for a pause after the owner's reply", async () => {
+      contact({
+        lastInteractionAt: new Date(NOW - HOUR),
+        automationPausedUntil: new Date(NOW + 6 * HOUR),
+        automationPauseReason: "OWNER_REPLIED",
+      });
+
+      await getProcessor()(tapJob({ fallback: true, mid: undefined, payload: "reveal:auto_789" }));
+
+      expect(anySends()).toBe(0);
+      expect(mockGetUserFollowStatus).not.toHaveBeenCalled();
+      expect(heldCopies()).toHaveLength(1);
+      expect(heldCopies()[0][1]).toMatchObject({ fallback: true, heldRequeue: 1 });
+      expect(heldCopies()[0][1]).not.toHaveProperty("tappedAt");
+      // A full minute after the pause plus its own jitter: every tap's and
+      // DM's copy for the same pause runs before it, so a link they deliver
+      // makes it stand back.
+      const delay = heldCopies()[0][2].delay as number;
+      expect(delay).toBeGreaterThanOrEqual(6 * HOUR + MINUTE);
+      expect(delay).toBeLessThan(6 * HOUR + 2 * MINUTE);
+    });
+
+    it("lets a tap's copy for the same pause run before the read fallback's", async () => {
+      contact({
+        lastInteractionAt: new Date(NOW - HOUR),
+        automationPausedUntil: new Date(NOW + HOUR),
+        automationPauseReason: "OWNER_PAUSED",
+      });
+
+      await getProcessor()(tapJob());
+      await getProcessor()(tapJob({ fallback: true, mid: undefined, payload: "reveal:auto_789" }));
+
+      const [tap, fallback] = heldCopies();
+      expect(tap[1]).not.toHaveProperty("fallback");
+      expect(fallback[1]).toMatchObject({ fallback: true });
+      expect(tap[2].delay).toBeLessThan(HOUR + MINUTE);
+      expect(fallback[2].delay).toBeGreaterThanOrEqual(HOUR + MINUTE);
+    });
+
+    it("sends nothing for a read fallback whose window closes before a 72-hour pause ends", async () => {
+      contact({
+        lastInteractionAt: new Date(NOW - HOUR),
+        automationPausedUntil: new Date(NOW + 72 * HOUR),
+        automationPauseReason: "HUMAN_REQUESTED",
+      });
+
+      await getProcessor()(tapJob({ fallback: true, mid: undefined }));
+
+      expect(anySends()).toBe(0);
+      expect(heldCopies()).toHaveLength(0);
+      expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a follow-up", () => {
+    const followUpCampaign = {
+      ...mockAutomation,
+      followUpEnabled: true,
+      followUpMessage: "Danke fürs Vorbeischauen!",
+    };
+    const followUpJob = (data: Record<string, unknown> = {}) => ({
+      name: "process-followup",
+      data: {
+        instagramAccountId: "ig_456",
+        accountConnectionId: "ig_account_row_1",
+        userId: "commenter_999",
+        automationId: "auto_789",
+        ...data,
+      },
+      id: "followup_auto_789_commenter_999",
+      attemptsMade: 0,
+      timestamp: NOW,
+    });
+
+    beforeEach(() => {
+      mockPrisma.automation.findFirst.mockResolvedValue(followUpCampaign);
+    });
+
+    it("of a stopped person is not sent, and Diagnostics says why", async () => {
+      contact({ automationStoppedAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(followUpJob());
+
+      expect(anySends()).toBe(0);
+      expect(mockDecryptToken).not.toHaveBeenCalled();
+      expect(eventMessages()).toContain("Follow-up not sent: the person opted out of automated messages");
+    });
+
+    // Spec 4.5 (B8, left for B5): the follow-up of a paused contact is skipped.
+    it("of a paused contact is skipped when the pause outlasts the window", async () => {
+      contact({
+        lastInteractionAt: new Date(NOW - HOUR),
+        automationPausedUntil: new Date(NOW + 72 * HOUR),
+        automationPauseReason: "HUMAN_REQUESTED",
+      });
+
+      await getProcessor()(followUpJob());
+
+      expect(anySends()).toBe(0);
+      expect(mockDecryptToken).not.toHaveBeenCalled();
+      expect(heldCopies()).toHaveLength(0);
+      expect(eventMessages()).toContain("Follow-up not sent: automation paused for this person");
+    });
+
+    it("of a paused contact waits when the pause ends inside the window, and goes out from its copy", async () => {
+      contact({
+        lastInteractionAt: new Date(NOW - HOUR),
+        automationPausedUntil: new Date(NOW + 6 * HOUR),
+        automationPauseReason: "OWNER_REPLIED",
+      });
+
+      await getProcessor()(followUpJob());
+
+      expect(anySends()).toBe(0);
+      expect(heldCopies()).toEqual([
+        [
+          "process-followup",
+          expect.objectContaining({ heldRequeue: 1 }),
+          expect.objectContaining({ jobId: "followup_auto_789_commenter_999_held_1", removeOnComplete: true }),
+        ],
+      ]);
+
+      // The copy, once the pause is over.
+      const [name, data, opts] = heldCopies()[0];
+      vi.setSystemTime(NOW + opts.delay);
+      contact({ lastInteractionAt: new Date(NOW - HOUR) });
+      await getProcessor()({ name, data, id: opts.jobId, attemptsMade: 0, timestamp: NOW });
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendDirectMessage.mock.calls[0][3]).toBe("Danke fürs Vorbeischauen!");
+    });
   });
 });

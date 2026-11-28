@@ -15,6 +15,13 @@ import {
   MetaApiError,
 } from "@/lib/instagram/provider";
 import { createInstagramContext } from "@/lib/instagram/provider";
+import {
+  automationView,
+  type AutomationView,
+} from "@/lib/conversation/automation-block";
+import { CONTACT_STATE_SELECT } from "@/lib/conversation/automation-state";
+import { prisma } from "@/lib/db/client";
+import { hashRecipientId } from "@/lib/tracking/server";
 
 export interface ConversationListItem {
   id: string;
@@ -26,6 +33,62 @@ export interface ConversationListItem {
     fromMe: boolean;
     createdTime: string | null;
   } | null;
+  /** B5: the person's contact row, for the Inbox's buttons; null without one. */
+  contactId?: string | null;
+  /** B5: paused or stopped; null while automated messages run. */
+  automation?: AutomationView | null;
+}
+
+/**
+ * B5: whether automated messages to the people of these conversations are
+ * paused or stopped, from the database only (their contacts on this account
+ * and the opt-out records of its business id). Best effort: without it the
+ * list still shows, only without the badges.
+ */
+async function withAutomation(
+  items: ConversationListItem[],
+  account: { id: string; workspaceId: string; instagramId: string }
+): Promise<ConversationListItem[]> {
+  const people = [...new Set(items.map((item) => item.contact.id).filter(Boolean))];
+  if (people.length === 0) return items;
+  try {
+    const hashes = new Map(people.map((igsid) => [hashRecipientId(igsid), igsid]));
+    const [contacts, optOuts] = await Promise.all([
+      prisma.contact.findMany({
+        where: { workspaceId: account.workspaceId, instagramAccountId: account.id, igsid: { in: people } },
+        select: { id: true, igsid: true, ...CONTACT_STATE_SELECT },
+      }),
+      prisma.conversationOptOut.findMany({
+        where: {
+          workspaceId: account.workspaceId,
+          businessInstagramId: account.instagramId,
+          recipientHash: { in: [...hashes.keys()] },
+        },
+        select: { recipientHash: true, stoppedAt: true },
+      }),
+    ]);
+    const now = Date.now();
+    const byPerson = new Map(contacts.map((contact) => [contact.igsid, contact]));
+    const stoppedSince = new Map(
+      optOuts.map((optOut) => [hashes.get(optOut.recipientHash) ?? "", optOut.stoppedAt])
+    );
+    return items.map((item) => {
+      const contact = byPerson.get(item.contact.id);
+      const recorded = stoppedSince.get(item.contact.id);
+      const state = contact?.automationStoppedAt
+        ? contact
+        : recorded
+          ? { automationStoppedAt: recorded }
+          : contact;
+      return { ...item, contactId: contact?.id ?? null, automation: automationView(state, now) };
+    });
+  } catch (error) {
+    console.error(
+      "[Conversations] Could not read who is paused or opted out:",
+      error instanceof Error ? error.message : "unknown error"
+    );
+    return items;
+  }
 }
 
 export interface ConversationsResponse {
@@ -120,7 +183,7 @@ export async function GET(request: NextRequest) {
     });
 
     const data: ConversationsResponse = {
-      conversations,
+      conversations: await withAutomation(conversations, account),
       account: {
         id: account.id,
         username: account.username,

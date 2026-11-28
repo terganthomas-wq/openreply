@@ -101,6 +101,10 @@ describe.skipIf(!databaseUrl)("contact store on a real Postgres", () => {
       id: expect.any(String),
       username: "reader",
       lastInteractionAt: null,
+      // B5: neither paused nor stopped.
+      automationPausedUntil: null,
+      automationPauseReason: null,
+      automationStoppedAt: null,
     });
     await expect(contactRow("commenter")).resolves.toMatchObject({
       workspaceId,
@@ -128,6 +132,9 @@ describe.skipIf(!databaseUrl)("contact store on a real Postgres", () => {
       id: created.id,
       username: "tapper_handle",
       lastInteractionAt: NOW,
+      automationPausedUntil: null,
+      automationPauseReason: null,
+      automationStoppedAt: null,
     });
     const after = await contactRow("tapper");
     expect(after.lastInteractionAt).toEqual(NOW);

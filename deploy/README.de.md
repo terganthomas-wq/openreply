@@ -227,7 +227,9 @@ Link-Statistik und Follower-Verlauf. Die Frage davor sagt das mit den Zahlen
 und rät, zum Reparieren stattdessen „Instagram verbinden“ zu nehmen: Neu
 verbinden behält alles. Im Live-Betrieb deshalb nie trennen, sondern neu
 verbinden. Bei Meta abgemeldet wird das Konto beim Trennen nicht. Klappt das
-Trennen nicht, sagt die Seite das, statt einfach neu zu laden.
+Trennen nicht, sagt die Seite das, statt einfach neu zu laden. Abmeldungen
+(„Stopp“) bleiben auch nach dem Trennen und Neu-Verbinden bestehen, das sagt
+die Frage auch (siehe *Weg zu einem Menschen und Stopp-Wort*).
 
 Die Anfrage braucht das Konto: Ohne gültige Konto-Angabe löscht sie nichts
 (400), ein Konto eines anderen Workspaces findet sie nicht (404). Früher
@@ -973,6 +975,152 @@ Tool erledigt es noch in derselben Anfrage, ohne Anfrage an Instagram
   kann dann noch rausgehen.
 - Testen: Vom Testkonto eine DM ohne Stichwort schicken, eine Minute warten
   und sie zurückziehen. In der *Diagnose* erscheint das Ereignis.
+
+## Weg zu einem Menschen und Stopp-Wort
+
+Schreibt jemand als ganze Nachricht ein Wort für einen Menschen („Mensch“,
+„human“), übernimmt ein Mensch: Automatische Nachrichten an diese Person
+pausieren, der Kontakt bekommt einen Tag, Inhaber und Admins bekommen eine
+E-Mail, und eine Bestätigung geht raus, wenn du einen Text gespeichert hast.
+Schreibt jemand als ganze Nachricht ein Stopp-Wort („Stopp“, „stop“),
+bekommt die Person gar keine automatischen Nachrichten mehr, bis sie ein
+Start-Wort schreibt oder du die Abmeldung aufhebst. Meta verlangt, dass
+Abmeldungen sofort gelten (Developer Policies 5.2.b), und die App-Prüfung
+fragt, wie eine Nachricht bei einem Menschen landet. Details auf Englisch:
+`docs/human-handoff.md`.
+
+**Was zählt.** Nur die ganze Nachricht. Groß- und Kleinschreibung,
+Satzzeichen, Symbole und Emojis zählen nicht: „MENSCH!“, „mensch 🙏“ und
+„„Mensch““ zählen, „Mensch, ist das gut!“, „Menschen“ und „menschlich“
+nicht. „Stop, das ist ja krass“ und „Aquastop“ zählen nicht. Nachrichten
+über 60 Zeichen, Anhänge, Reaktionen und Kommentare zählen nie (Kommentare
+sind öffentlich). Passt eine Nachricht in zwei Listen, gewinnt Stopp vor
+Mensch vor Start; beim Speichern darf ohnehin kein Wort in zwei Listen
+stehen. Ein Start-Wort wirkt nur, solange die Person abgemeldet ist, sonst
+ist es eine ganz normale DM.
+
+Eingebaut sind deutsche und englische Wörter zusammen, egal welche Sprache:
+
+- Mensch: mensch, mensch bitte, bitte mensch, mit einem menschen sprechen,
+  echter mensch, human, human please, talk to a human, real person
+- Stopp: stopp, stop, stopp bitte, bitte stopp, abmelden, abbestellen,
+  unsubscribe, stop please, please stop, stop messaging me, no more
+  messages, opt out, bitte keine werbung, keine nachrichten mehr, bitte
+  nicht mehr schreiben
+- Start: start, starten
+
+**Was passiert.** Keine Kampagne beantwortet so ein Wort, und im
+DM-Protokoll steht nichts dazu.
+
+- Mensch: Pause für 72 Stunden (einstellbar, auch „bis du sie fortsetzt“),
+  Tag „Mensch gewünscht“, E-Mail, in der *Diagnose* „Asked for a person: …“.
+- Stopp: abgemeldet ab dem Zeitpunkt der Nachricht (eine frühere Abmeldung
+  bleibt), Tag „Abgemeldet“. Laufende Angebote stoppen („Person hat sich
+  abgemeldet“), ihre Erinnerung, geplante Folgenachrichten und Lese-Fallbacks
+  werden gelöscht. In der *Diagnose* „Opted out: …“.
+- Start: Die Abmeldung und ihr Tag gehen weg, in der *Diagnose* „Opted in
+  again: …“.
+- Die Bestätigung geht nur raus, wenn du für dieses Wort einen Text
+  gespeichert hast: höchstens eine pro Person und Wort in 10 Minuten, sie
+  zählt zu den DMs im Monat, und eine Meta-Pause wartet sie ab, solange das
+  24-Stunden-Fenster der DM reicht. Lehnt Meta sie ab, steht das in der
+  *Diagnose*, und sie kommt nicht noch einmal.
+- Kommt die DM im „Standby“ an, weil gerade eine andere App das Gespräch
+  bekommt (Unterhaltungs-Weiterleitung in der Business Suite), gilt das Wort
+  trotzdem: Zustand, Tag, Aufräumen und E-Mail ja, aber keine Bestätigung
+  und keine Antwort einer Kampagne.
+
+**Pausiert heißt verschoben, abgemeldet heißt Schluss.** Jede automatische
+Nachricht prüft den Zustand direkt vor dem Senden:
+
+| Nachricht | abgemeldet | pausiert, weil du von Hand geantwortet hast | pausiert nach „Mensch“ oder von dir |
+| --- | --- | --- | --- |
+| Antwort auf etwas, das die Person selbst tut: DM auf einen Kommentar (auch im Sweep, beim Nachholen und von Hand), Link nach dem Button, Follow-Check, DM-Keyword, fortgesetzter Tipp nach einer Stille, „Ja, gerne!“ mit Bestätigungen und Karte, Bestätigung der Eintragung | nein | ja | wartet, solange das Fenster reicht, sonst nein |
+| Was das Tool von sich aus schickt: Angebot (auch der Start 22 Stunden später), Angebotsnachrichten, Erinnerung, Folgenachricht, Lese-Fallback | nein | wartet | wartet |
+
+- **Wartet:** Das 24-Stunden-Fenster zählt ab dem letzten Tippen oder der
+  letzten DM der Person (5 Minuten Sicherheitsabstand). Endet die Pause
+  vorher, läuft eine Kopie des Auftrags kurz nach dem Ende der Pause und
+  entscheidet neu (`<Auftrag>_held_<n>`, höchstens 3). Sonst endet der
+  Auftrag wie bei geschlossenem Fenster: Ein Angebot startet dann gar nicht
+  und bleibt für den nächsten Kommentar oder Tipp der Person frei („Offer
+  skipped: messaging window closed“), eine laufende Angebotsnachricht stoppt
+  mit „Messaging window closed“.
+- **Kommentare** einer abgemeldeten oder nach „Mensch“ pausierten Person
+  bekommen nichts, auch keine öffentliche Antwort, und verbrauchen keinen
+  Versuch; im DM-Protokoll steht nichts. Der Sweep alle 30 Minuten
+  überspringt diese Personen. Ist die Pause vorbei, beantwortet der nächste
+  Sweep einen Kommentar, solange er jünger als 72 Stunden ist.
+- Auf der Seite *Kommentare* steht bei so einer Person der Grund mit „Kontakt
+  öffnen“, und „DM senden“ ist aus. Wurde ein Kommentar kurz vorher von Hand
+  geschickt, steht er auf „Fehlgeschlagen“ mit dem Grund.
+- Im *Postfach* kannst du immer selbst antworten.
+
+**Abmeldungen überstehen das Trennen.** Kontakte hängen am Konto und gehen
+beim Trennen mit. Deshalb speichert das Tool jede Abmeldung zusätzlich in
+einer eigenen Tabelle (`ConversationOptOut`): Workspace, Instagram-Kennung
+des Geschäftskontos und ein Prüfwert der Person (mit einem geheimen Schlüssel
+gebildet, nicht umkehrbar), nie ihre Instagram-ID. Nach dem Neu-Verbinden oder nach dem Löschen eines Kontakts
+bleibt die Person so abgemeldet, und ihr Kontakt zeigt „Abgemeldet“ wieder,
+sobald sie das nächste Mal kommentiert, tippt oder schreibt. Gelöscht wird
+der Eintrag mit dem Workspace, durch ein Start-Wort und durch „Abmeldung
+aufheben“. Der Prüfwert hängt an `NEXTAUTH_SECRET`: Das darf sich nie
+ändern, sonst greift keine Abmeldung mehr.
+
+**Die E-Mail.** Bei „Mensch“ höchstens eine pro Person am Tag, an Inhaber
+und Admins (im Demo-Workspace nur an `OPERATOR_EMAILS`). Betreff „Jemand
+möchte mit dir persönlich schreiben (@konto)“ mit deinem Konto, nie der
+Person. Darin: wer und wann, was das Tool gemacht hat, Links ins *Postfach*
+und zu den pausierten Kontakten. Nicht darin: der Text der Nachricht. Ohne
+E-Mail-Einstellungen klappt alles andere trotzdem.
+
+**Was du siehst und tust.**
+
+- *Kontakte:* bei jeder Person der Zustand („Mensch gewünscht · pausiert bis
+  …“, „Pausiert bis …“, „Abgemeldet seit …“), Filter „Pausiert“ und
+  „Abgemeldet“. Auf der Seite des Kontakts (nur Inhaber und Admins):
+  „Automatik fortsetzen“, „Pausieren“ für 24 Stunden, 72 Stunden, 7 Tage
+  oder bis du fortsetzt, „Abmeldung aufheben“ (nur, wenn die Person wieder
+  Nachrichten möchte) und „Als abgemeldet markieren“ (wenn jemand in eigenen
+  Worten keine Nachrichten mehr möchte, etwa „Hör bitte auf“). Nichts fragt
+  vorher nach; alles lässt sich rückgängig machen.
+- *Postfach:* ein Abzeichen in der Liste, über dem offenen Gespräch der
+  Zustand mit „Automatik fortsetzen“ und „Als abgemeldet markieren“.
+- *Diagnose:* jede Änderung und jeder übergangene Kommentar als Eintrag, mit
+  Instagram-ID und Kontakt, nie mit Text oder E-Mail-Adresse.
+- Eine neue Pause verkürzt nie eine laufende, und eine Pause nach „Mensch“
+  bleibt eine Pause nach „Mensch“.
+
+**Einstellungen.** Die Karte „Weg zu einem Menschen und Abmeldung“ zeigt die
+Wörter, die Bestätigungen, die Tags und wie lange „Mensch“ pausiert.
+Solange nichts gespeichert ist, gelten die eingebauten Wörter, es geht
+keine Bestätigung raus, die Tags folgen `DEFAULT_LOCALE` und „Mensch“
+pausiert 72 Stunden. Die Karte schlägt Bestätigungen in deiner
+Oberflächensprache vor; erst Speichern übernimmt sie. Die deutschen
+Vorschläge: „Alles klar, ich melde mich so bald wie möglich persönlich bei
+dir 🙂“, „Alles klar, ich schicke dir ab jetzt keine Links und Angebote
+mehr. Wenn du sie doch wieder möchtest, schreib mir einfach START.“ und
+„Super, dann bekommst du wieder Links und Angebote von mir 🙂“. Kein
+Vorschlag nennt eine Automatik. Pro Liste 1 bis 20 Wörter mit je höchstens
+40 Zeichen, kein Wort in zwei Listen, ein Wort darf kein ganzes Keyword
+einer Kampagne mit DM-Trigger sein (die Fehlermeldung nennt die Kampagne).
+Solange der laufende Worker die Funktion noch nicht kennt, sagt die Karte
+das.
+
+**Ausrollen und Zurückrollen.** Bis „Worker now at …“ kennt der laufende
+Worker die Wörter nicht und übergeht die Standby-Aufträge: In diesen Minuten
+wirkt kein Wort. Vor einem Zurückrollen die abgemeldeten Kontakte nur lesend
+auflisten: Nach dem Zurückrollen beachtet das Tool weder Abmeldungen noch
+Pausen, also schnell wieder vorwärts reparieren. Die Zustände und die
+Abmelde-Einträge bleiben in der Datenbank und gelten nach dem nächsten
+Ausrollen wieder (Migration und Schema bleiben stehen, siehe
+*Zurückrollen*).
+
+**Testen** mit einem eigenen Testkonto, nie mit Followern: „Mensch“
+schicken (Tag, E-Mail, Abzeichen), dann einen Test-Kommentar (bekommt
+nichts, *Kommentare* zeigt den Grund), „Automatik fortsetzen“, „Stopp“,
+„START“. Höchstens etwa 7 DMs pro Durchgang, über mindestens 90 Minuten
+verteilt.
 
 ## Zugangsdaten
 

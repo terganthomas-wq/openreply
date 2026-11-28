@@ -101,6 +101,7 @@ export async function POST(request: NextRequest) {
         ? { connectionLostAt: result.connectionLostAt }
         : {}),
       ...(result.commentStatus ? { status: result.commentStatus } : {}),
+      ...(result.contactId ? { contactId: result.contactId } : {}),
     });
   }
   return NextResponse.json(

@@ -22,12 +22,23 @@
  * server reads nothing (409 connection_lost), and a "Refresh" that fails
  * keeps the list: the header says so in both cases. Sending by hand is never
  * blocked.
+ *
+ * B5: each conversation shows whether automated messages to the person are
+ * paused or stopped (a badge in the list, a line above the open thread), and
+ * owners and admins resume a pause or mark the person as opted out there.
+ * Sending by hand works in every state.
  */
 
 import type { Locale } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
+import {
+  AutomationActions,
+  AutomationBadge,
+  automationLabel,
+  type AutomationView,
+} from "@/components/contact-automation";
 import { readCache, writeCache } from "@/lib/client-cache";
 import { pruneInboxCopies } from "@/lib/inbox/copies";
 import {
@@ -116,6 +127,8 @@ export default function InboxPage() {
   // Why the list shown is not up to date; the next list read that answers
   // clears it.
   const [readNote, setReadNote] = useState<ReadNote | null>(null);
+  // B5: whether the reader may change a person's automated messages.
+  const [canManage, setCanManage] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const conversationRequests = useRef(new Set<string>());
@@ -157,6 +170,21 @@ export default function InboxPage() {
         });
       })
       .catch(() => setAccounts([]));
+  }, []);
+
+  // B5: owners and admins get the buttons above the open thread. The
+  // database only; a failure leaves them out.
+  useEffect(() => {
+    let active = true;
+    fetch("/api/workspace/conversation-controls", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((payload) => {
+        if (active && payload?.success) setCanManage(Boolean(payload.data.canManage));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Remember the chosen account for the next visit.
@@ -494,6 +522,15 @@ export default function InboxPage() {
     void loadMessages(id);
   }
 
+  // B5: an owner's change to the open conversation's person, shown at once.
+  function changeAutomation(conversationId: string, view: AutomationView | null) {
+    const next = conversationsRef.current.map((c) =>
+      c.id === conversationId ? { ...c, automation: view } : c
+    );
+    conversationsRef.current = next;
+    setConversations(next);
+  }
+
   function handleRefresh() {
     lastInputAtRef.current = Date.now();
     setIdle(false);
@@ -647,6 +684,11 @@ export default function InboxPage() {
                         {formatTime(c.updatedTime, locale)}
                       </span>
                     </div>
+                    {c.automation && (
+                      <div className="mt-1">
+                        <AutomationBadge view={c.automation} />
+                      </div>
+                    )}
                     {c.detailsUnavailable && (
                       <p className="mt-0.5 text-xs text-muted">{t("Instagram could not load this conversation.")}</p>
                     )}
@@ -687,6 +729,36 @@ export default function InboxPage() {
                   {active.detailsUnavailable ? t("Details unavailable") : `@${active.contact.username ?? "unknown"}`}
                 </span>
               </div>
+
+              {/* B5: the person's state, and the owner's buttons. */}
+              {(active.automation || (canManage && active.contactId)) && (
+                <div
+                  role={active.automation ? "status" : undefined}
+                  className={`shrink-0 space-y-2 border-b border-border px-4 py-2 text-xs ${
+                    active.automation ? "bg-warning/5" : ""
+                  }`}
+                >
+                  {active.automation && (
+                    <p className="text-foreground">
+                      {automationLabel(active.automation, { t, locale })}
+                      {active.automation.state === "stopped" && (
+                        <span className="block text-muted">
+                          {t("This person wrote the stop word. You can still reply by hand.")}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  {active.contactId && (
+                    <AutomationActions
+                      contactId={active.contactId}
+                      view={active.automation ?? null}
+                      canManage={canManage}
+                      compact
+                      onChange={(view) => changeAutomation(active.id, view)}
+                    />
+                  )}
+                </div>
+              )}
 
               <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
                 {active.detailsUnavailable ? (

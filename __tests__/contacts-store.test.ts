@@ -77,7 +77,14 @@ describe("ensureContact", () => {
         lastInteractionAt: null,
       },
       update: { recipientHash: hashRecipientId("igsid_1"), username: "reader" },
-      select: { id: true, username: true, lastInteractionAt: true },
+      select: {
+        id: true,
+        username: true,
+        lastInteractionAt: true,
+        automationPausedUntil: true,
+        automationPauseReason: true,
+        automationStoppedAt: true,
+      },
     });
   });
 
@@ -218,7 +225,14 @@ describe("findContact", () => {
         instagramAccountId: "account_row_1",
         igsid: "igsid_1",
       },
-      select: { id: true, username: true, lastInteractionAt: true },
+      select: {
+        id: true,
+        username: true,
+        lastInteractionAt: true,
+        automationPausedUntil: true,
+        automationPauseReason: true,
+        automationStoppedAt: true,
+      },
     });
     expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
     expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
@@ -236,7 +250,14 @@ describe("findContact", () => {
         igsid: "igsid_1",
         createdAt: { lte: EARLIER },
       },
-      select: { id: true, username: true, lastInteractionAt: true },
+      select: {
+        id: true,
+        username: true,
+        lastInteractionAt: true,
+        automationPausedUntil: true,
+        automationPauseReason: true,
+        automationStoppedAt: true,
+      },
     });
   });
 

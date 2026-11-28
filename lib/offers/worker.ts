@@ -69,9 +69,16 @@ import {
   metaLimitOf,
   nextPauseWait,
   pauseAccountForLimit,
+  pauseJitterMs,
   pauseWaitMessage,
   requeueForPause,
 } from "@/lib/queue/account-pause";
+import { sendDecision, type SendKind } from "@/lib/conversation/automation-block";
+import {
+  heldJobId,
+  personBlock,
+  queueHeldCopy,
+} from "@/lib/conversation/automation-state";
 import {
   OFFER_JOB_NAME,
   POSTBACK_JOB_NAME,
@@ -126,13 +133,18 @@ type StartedOffer = Prisma.ContactOfferGetPayload<{
 }>;
 
 // Why an offer ended before its last message (ContactOffer.stopReason).
+// CONTACT_PAUSED and CONTACT_STOPPED (B5): the person asked for a person or
+// the owner paused them (and the pause outlasts the window), or the person
+// opted out (lib/conversation/automation-block.ts).
 type StopReason =
   | "WINDOW_CLOSED"
   | "REJECTED"
   | "RATE_LIMITED"
   | "PLAN_LIMIT"
   | "OFFER_ARCHIVED"
-  | "ACCOUNT_UNAVAILABLE";
+  | "ACCOUNT_UNAVAILABLE"
+  | "CONTACT_PAUSED"
+  | "CONTACT_STOPPED";
 
 // A message as its claim names it. "retap" is the card sent once more for a
 // later tap on the button, "signup" the confirmation of a reported sign-up.
@@ -166,6 +178,13 @@ interface PauseCopy {
 /** The offer job itself again, for the end of the account's pause. */
 function sameJob(job: Job<ProcessOfferJob>, jobId: string): PauseCopy {
   return { name: OFFER_JOB_NAME, data: job.data, jobId };
+}
+
+/** How often the job that sends a message was held back for the person's pause (B5). */
+function heldCount(data: DmQueueJob): number | undefined {
+  return "heldRequeue" in data && typeof data.heldRequeue === "number"
+    ? data.heldRequeue
+    : undefined;
 }
 
 // A reminder that could only go out within a minute is not worth a job.
@@ -294,8 +313,10 @@ async function startOffer(job: Job<ProcessOfferJob>): Promise<void> {
   // person. The queue time, not the trigger's, is the bound: a person whose
   // first DM brought the link was recorded only when the worker got to that
   // DM, which a busy queue may delay. Both lookups throw on a database
-  // error: nothing was sent yet, so BullMQ retries.
-  const queuedAt = Number.isFinite(job.timestamp) ? job.timestamp : interactionAt;
+  // error: nothing was sent yet, so BullMQ retries. A start held for the
+  // person's pause (B5) carries the queue time of the start it copies.
+  const queuedAt =
+    job.data.queuedAt ?? (Number.isFinite(job.timestamp) ? job.timestamp : interactionAt);
   const contact = lateStart
     ? await findContact({
         ...identity,
@@ -330,6 +351,53 @@ async function startOffer(job: Job<ProcessOfferJob>): Promise<void> {
         payload: { automationId, userId },
       });
       return;
+    }
+    // B5: the offer is the app's own message. A stop ends it; any pause
+    // holds the start until the pause ends while the window allows it
+    // (`<start id>_held_<n>`); a pause that outlasts the window skips it.
+    // Either way no row is written, so the offer stays available for the
+    // person's next trigger.
+    const block = await personBlock({
+      contact,
+      workspaceId,
+      businessInstagramId: instagramAccountId,
+      igsid: userId,
+    });
+    if (block) {
+      const baseJobId = offerJobId.start(
+        automationId,
+        userId,
+        createHash("sha256").update(startKey).digest("hex")
+      );
+      const decision = sendDecision({
+        block,
+        kind: "app",
+        windowFrom: contact.lastInteractionAt,
+        held: job.data.heldRequeue,
+        jitterMs: pauseJitterMs(heldJobId(baseJobId, job.data.heldRequeue).jobId),
+      });
+      if (decision.action === "hold") {
+        await queueHeldCopy({
+          name: OFFER_JOB_NAME,
+          data: { ...job.data, queuedAt },
+          baseJobId,
+          held: job.data.heldRequeue,
+          until: decision.until,
+        });
+        return;
+      }
+      if (decision.action !== "send") {
+        await logWorkerEvent({
+          workspaceId,
+          level: "INFO",
+          message:
+            decision.action === "stop"
+              ? "Offer skipped: the person opted out of automated messages"
+              : "Offer skipped: messaging window closed",
+          payload: { automationId, userId, ...(block.kind === "paused" ? { paused: true } : {}) },
+        });
+        return;
+      }
     }
     const claim = await claimNextOffer({
       workspaceId,
@@ -875,6 +943,8 @@ const SIGNUP_SKIP_LEVEL: Record<StopReason, OperationalEventLevel> = {
   WINDOW_CLOSED: "INFO",
   OFFER_ARCHIVED: "INFO",
   ACCOUNT_UNAVAILABLE: "INFO",
+  CONTACT_PAUSED: "INFO",
+  CONTACT_STOPPED: "INFO",
   REJECTED: "WARNING",
   RATE_LIMITED: "WARNING",
   PLAN_LIMIT: "WARNING",
@@ -930,6 +1000,58 @@ async function sendOfferMessage(
   onStop: OnStop = (reason, details) => stopOffer(co, reason, details)
 ): Promise<SendOutcome> {
   const account = co.contact.instagramAccount;
+
+  // B5: the person's state, before anything else. The offer messages and
+  // the reminder are the app's own; the confirmations, the card (also once
+  // more for a later tap) and the sign-up confirmation answer the person's
+  // tap. A stop ends the message; a pause holds it back (`<id>_held_<n>`)
+  // while the window allows it, except that an answer to a tap goes out
+  // during a pause after the owner's reply by hand; a pause that outlasts
+  // the window ends it as a closed window does, and an answer to a tap that
+  // cannot wait stops with CONTACT_PAUSED.
+  const kind: SendKind = phase === "offer" || phase === "reminder" ? "app" : "direct";
+  const block = await personBlock({
+    contact: co.contact,
+    workspaceId: co.workspaceId,
+    businessInstagramId: account.instagramId,
+    igsid: co.contact.igsid,
+  });
+  if (block) {
+    const held = heldCount(copy.data);
+    const decision = sendDecision({
+      block,
+      kind,
+      windowFrom: co.contact.lastInteractionAt,
+      held,
+      jitterMs: pauseJitterMs(heldJobId(copy.jobId, held).jobId),
+    });
+    if (decision.action === "hold") {
+      await queueHeldCopy({
+        name: copy.name,
+        data: copy.data,
+        baseJobId: copy.jobId,
+        held,
+        until: decision.until,
+      });
+      return "held";
+    }
+    if (decision.action === "stop") {
+      await onStop(block.kind === "stopped" ? "CONTACT_STOPPED" : "CONTACT_PAUSED", {
+        phase,
+        step,
+      });
+      return "stopped";
+    }
+    if (decision.action === "window-closed") {
+      await onStop("WINDOW_CLOSED", {
+        phase,
+        step,
+        ...(block.kind === "paused" ? { pausedUntil: block.until.toISOString() } : {}),
+      });
+      return "stopped";
+    }
+  }
+
   if (!hasInstagramCredentials(account)) {
     await onStop("ACCOUNT_UNAVAILABLE");
     return "stopped";
@@ -1183,6 +1305,8 @@ const STOPS: Record<StopReason, { level: OperationalEventLevel; why: string }> =
     level: "WARNING",
     why: "the Instagram account is unavailable",
   },
+  CONTACT_PAUSED: { level: "INFO", why: "automation paused for this person" },
+  CONTACT_STOPPED: { level: "INFO", why: "the person opted out" },
 };
 
 /**

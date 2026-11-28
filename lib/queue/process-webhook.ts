@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db/client';
-import { COMMENT_JOB_NAME, DM_SENDER_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME } from '@/lib/queue/client';
-import { inboundMessagingAccountIds, parseCommentEvents, parseMessageEvents, parseMessageSenderEvents, parsePostbackEvents, parseReadEvents, parseUnsentMessages } from '@/lib/meta/webhook';
+import { COMMENT_JOB_NAME, DM_SENDER_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME, STANDBY_MESSAGE_JOB_NAME } from '@/lib/queue/client';
+import { inboundMessagingAccountIds, parseCommentEvents, parseMessageEvents, parseMessageSenderEvents, parsePostbackEvents, parseReadEvents, parseStandbyMessageEvents, parseUnsentMessages } from '@/lib/meta/webhook';
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
 import { MANUAL_MATCHED_KEYWORD } from '@/lib/comments/manual';
 import {
@@ -176,6 +176,30 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
           data: { workspaceId: account.workspaceId },
         });
       }
+    }
+
+    // B5: a DM with text in `standby`, while another app receives the
+    // conversation. Only its stop, start or hand-off word counts (the
+    // worker answers nothing else there), so a person who writes "Stopp"
+    // is opted out wherever they write it. The message job's id, so an
+    // unsend removes it like any DM's job (B6).
+    for (const event of parseStandbyMessageEvents(
+      payload as Parameters<typeof parseStandbyMessageEvents>[0]
+    )) {
+      const account = accountMap.get(event.instagramAccountId);
+      if (!account) continue;
+
+      await queue.add(
+        STANDBY_MESSAGE_JOB_NAME,
+        {
+          instagramAccountId: event.instagramAccountId,
+          accountConnectionId: account.id,
+          messageId: event.messageId,
+          messageText: event.messageText,
+          senderId: event.senderId,
+        },
+        { jobId: messageJobId(event.instagramAccountId, event.messageId) }
+      );
     }
 
     // DMs without text (a photo, a voice note, a sticker, the heart, a shared

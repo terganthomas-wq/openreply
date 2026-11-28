@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const { mockPrisma, mockWorkspaceId, mockContext } = vi.hoisted(() => {
@@ -8,13 +8,26 @@ const { mockPrisma, mockWorkspaceId, mockContext } = vi.hoisted(() => {
       count: vi.fn(),
       findFirst: vi.fn(),
       delete: vi.fn(),
+      // B5: the state and its changes.
+      findUnique: vi.fn(),
+      updateMany: vi.fn(),
     },
+    conversationOptOut: {
+      createMany: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    automation: { findMany: vi.fn() },
+    operationalEvent: { create: vi.fn() },
     contactTag: {
       groupBy: vi.fn(),
       findMany: vi.fn(),
+      createMany: vi.fn(),
+      deleteMany: vi.fn(),
     },
     contactOffer: {
       findMany: vi.fn(),
+      updateMany: vi.fn(),
     },
     dmLog: {
       findMany: vi.fn(),
@@ -48,7 +61,8 @@ vi.mock("@/lib/workspace-access", async (importOriginal) => ({
   getCurrentWorkspaceContext: mockContext,
 }));
 
-import { DELETE, GET } from "../app/api/contacts/route";
+import { DELETE, GET, PATCH } from "../app/api/contacts/route";
+import { hashRecipientId } from "../lib/tracking/server";
 import {
   CONTACT_SEARCH_MIN_LENGTH,
   contactSearchTerm,
@@ -523,6 +537,8 @@ describe("GET /api/contacts?id= (one contact's history)", () => {
       lastInteractionAt: CONTACT.lastInteractionAt.toISOString(),
       createdAt: CONTACT.createdAt.toISOString(),
       updatedAt: CONTACT.updatedAt.toISOString(),
+      // B5: automated messages run.
+      automation: null,
     });
     expect(JSON.stringify(data)).not.toContain(CONTACT.recipientHash);
     expect(data.tags).toEqual([
@@ -741,5 +757,209 @@ describe("the Contacts list's search rules", () => {
     expect(positiveIntParam("-4", 20)).toBe(20);
     expect(positiveIntParam("abc", 20)).toBe(20);
     expect(positiveIntParam(null, 20)).toBe(20);
+  });
+});
+
+// B5 (Meta submission plan, part B): whether automated messages go to a
+// person, in the list and its filter, and the owner's changes.
+describe("automated messages to a contact", () => {
+  const NOW = Date.parse("2026-11-27T12:00:00.000Z");
+  const HOUR = 60 * 60_000;
+  const STATE = { automationPausedUntil: null, automationPauseReason: null, automationStoppedAt: null };
+  const patch = (body: unknown, query = `?id=${CONTACT.id}`) =>
+    PATCH(
+      new NextRequest(`https://app.example.com/api/contacts${query}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    mockContext.mockResolvedValue({
+      workspaceId: WORKSPACE,
+      role: "OWNER",
+      workspace: { id: WORKSPACE, conversationControls: null },
+    });
+    mockPrisma.contact.findFirst.mockResolvedValue({
+      id: CONTACT.id,
+      igsid: CONTACT.igsid,
+      instagramAccountId: CONTACT.instagramAccountId,
+      instagramAccount: { instagramId: "ig_business" },
+    });
+    mockPrisma.contact.findUnique.mockResolvedValue(STATE);
+    mockPrisma.contact.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.$transaction.mockImplementation(async (work: unknown) =>
+      typeof work === "function" ? (work as (tx: unknown) => unknown)(mockPrisma) : []
+    );
+    mockPrisma.conversationOptOut.createMany.mockResolvedValue({ count: 1 });
+    mockPrisma.conversationOptOut.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.conversationOptOut.deleteMany.mockResolvedValue({ count: 1 });
+    mockPrisma.contactTag.createMany.mockResolvedValue({ count: 1 });
+    mockPrisma.contactTag.deleteMany.mockResolvedValue({ count: 1 });
+    mockPrisma.contactOffer.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.automation.findMany.mockResolvedValue([]);
+    mockPrisma.operationalEvent.create.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function events() {
+    return mockPrisma.operationalEvent.create.mock.calls.map(([args]) => args.data);
+  }
+
+  it("filters the list by paused or stopped, and gives each row its state", async () => {
+    mockPrisma.contact.findMany.mockResolvedValue([
+      {
+        ...CONTACT,
+        tags: [],
+        ...STATE,
+        automationPausedUntil: new Date(NOW + 72 * HOUR),
+        automationPauseReason: "HUMAN_REQUESTED",
+      },
+    ]);
+    mockPrisma.contact.count.mockResolvedValue(1);
+
+    const { data } = await (await get("?automation=paused")).json();
+
+    expect(listArgs().where).toMatchObject({
+      workspaceId: WORKSPACE,
+      automationStoppedAt: null,
+      automationPausedUntil: { gt: new Date(NOW) },
+    });
+    expect(data.contacts[0].automation).toEqual({
+      state: "paused",
+      until: new Date(NOW + 72 * HOUR).toISOString(),
+      reason: "HUMAN_REQUESTED",
+      since: null,
+    });
+    expect(data.contacts[0]).not.toHaveProperty("automationPausedUntil");
+
+    mockPrisma.contact.findMany.mockClear();
+    await get("?automation=stopped");
+    expect(listArgs().where).toMatchObject({ automationStoppedAt: { not: null } });
+  });
+
+  it("resumes a pause and says so in Diagnostics, without the owner's address", async () => {
+    const response = await patch({ action: "resume" });
+
+    expect(response.status).toBe(200);
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+      where: { id: CONTACT.id },
+      data: { automationPausedUntil: null, automationPauseReason: null },
+    });
+    expect((await response.json()).data).toEqual({ automation: null });
+    expect(events()[0]).toMatchObject({
+      workspaceId: WORKSPACE,
+      source: "SYSTEM",
+      level: "INFO",
+      payload: { kind: "automation-resumed", userId: CONTACT.igsid, contactId: CONTACT.id },
+    });
+    expect(JSON.stringify(events())).not.toContain("@");
+  });
+
+  it("pauses for the chosen hours or until resumed, never shorter than a pause that runs", async () => {
+    await patch({ action: "pause", hours: 24 });
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+      where: { id: CONTACT.id, automationPausedUntil: null, automationPauseReason: null },
+      data: { automationPausedUntil: new Date(NOW + 24 * HOUR), automationPauseReason: "OWNER_PAUSED" },
+    });
+
+    mockPrisma.contact.updateMany.mockClear();
+    await patch({ action: "pause", hours: null });
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { automationPausedUntil: new Date("9999-12-31T00:00:00.000Z"), automationPauseReason: "OWNER_PAUSED" },
+      })
+    );
+
+    // A hand-off pause of 72 hours stays as it is.
+    mockPrisma.contact.updateMany.mockClear();
+    mockPrisma.contact.findUnique.mockResolvedValue({
+      ...STATE,
+      automationPausedUntil: new Date(NOW + 72 * HOUR),
+      automationPauseReason: "HUMAN_REQUESTED",
+    });
+    const response = await patch({ action: "pause", hours: 24 });
+    expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
+    expect((await response.json()).data.automation).toMatchObject({ state: "paused", reason: "HUMAN_REQUESTED" });
+  });
+
+  it("lifts an opt-out with its record and the stop tag", async () => {
+    await patch({ action: "lift-stop" });
+
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+      where: { id: CONTACT.id },
+      data: { automationStoppedAt: null },
+    });
+    expect(mockPrisma.conversationOptOut.deleteMany).toHaveBeenCalledWith({
+      where: {
+        workspaceId: WORKSPACE,
+        businessInstagramId: "ig_business",
+        recipientHash: hashRecipientId(CONTACT.igsid),
+      },
+    });
+    // The built-in stop tag of the installation's language (DEFAULT_LOCALE unset: English).
+    expect(mockPrisma.contactTag.deleteMany).toHaveBeenCalledWith({
+      where: { contactId: CONTACT.id, tag: "Opted out" },
+    });
+    expect(events()[0].payload).toMatchObject({ kind: "stop-lifted" });
+  });
+
+  it("marks a person as opted out: the stop now, its record and tag, and their open offers stop", async () => {
+    mockPrisma.contactOffer.findMany.mockResolvedValue([]);
+    mockPrisma.contact.findUnique.mockResolvedValue({ ...STATE, automationStoppedAt: new Date(NOW) });
+
+    const response = await patch({ action: "stop" });
+
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: CONTACT.id,
+        OR: [{ automationStoppedAt: null }, { automationStoppedAt: { gt: new Date(NOW) } }],
+      },
+      data: { automationStoppedAt: new Date(NOW) },
+    });
+    expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          workspaceId: WORKSPACE,
+          businessInstagramId: "ig_business",
+          recipientHash: hashRecipientId(CONTACT.igsid),
+          stoppedAt: new Date(NOW),
+        },
+      ],
+      skipDuplicates: true,
+    });
+    expect(mockPrisma.contactOffer.findMany).toHaveBeenCalledWith({
+      where: { contactId: CONTACT.id, sentAt: null, stoppedAt: null },
+      select: { id: true },
+    });
+    expect((await response.json()).data.automation).toMatchObject({ state: "stopped" });
+    expect(events()[0].payload).toMatchObject({ kind: "opt-out-by-owner" });
+  });
+
+  it("lets only owners and admins change it", async () => {
+    mockContext.mockResolvedValue({ workspaceId: WORKSPACE, role: "MEMBER", workspace: { id: WORKSPACE } });
+
+    expect((await patch({ action: "resume" })).status).toBe(403);
+    expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("finds the contact only in the reader's workspace, and takes only the four actions", async () => {
+    mockPrisma.contact.findFirst.mockResolvedValue(null);
+    expect((await patch({ action: "resume" })).status).toBe(404);
+    expect(mockPrisma.contact.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: CONTACT.id, workspaceId: WORKSPACE } })
+    );
+
+    for (const body of [{ action: "delete" }, { action: "pause", hours: 0 }, { action: "pause", hours: 721 }, { action: "resume", extra: 1 }]) {
+      expect((await patch(body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await patch({ action: "resume" }, "")).status).toBe(400);
+    expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
   });
 });

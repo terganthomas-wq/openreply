@@ -41,6 +41,11 @@ import {
 import type { I18n } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 import { formatIncidentTime } from "@/lib/instagram/connection-incident";
+import {
+  BLOCKED_PAUSED_MESSAGE,
+  BLOCKED_STOPPED_MESSAGE,
+  pausedUntilResumed,
+} from "@/lib/conversation/automation-block";
 
 // How often the page asks for a send's outcome without a time it is due.
 const MAX_POLLS = sendPollBudget(null, null);
@@ -71,6 +76,15 @@ function formatClock(iso: string, locale: string): string {
   });
 }
 
+/** B5: until when a person's pause runs, in the reader's words. */
+function personPauseText(until: string, { t, locale }: Pick<I18n, "t" | "locale">): string {
+  return pausedUntilResumed(until)
+    ? t("Paused until you resume")
+    : t("Automated messages to this person are paused until {time}", {
+        time: new Date(until).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }),
+      });
+}
+
 /** Why a send is not possible, in the reader's words. */
 export function blockText(
   block: SendBlock,
@@ -83,6 +97,10 @@ export function blockText(
       return t("Older than 7 days: Instagram no longer allows a DM.");
     case "connection-lost":
       return t("The connection to Instagram is lost. Reconnect first.");
+    case "contact-stopped":
+      return t("This person opted out of automated messages");
+    case "contact-paused":
+      return personPauseText(block.until, { t, locale });
     case "paused":
       return t("Sending paused until {time}: Instagram limit reached.", {
         time: formatClock(block.until, locale),
@@ -129,6 +147,12 @@ export function refusalText(
       return t("Sending by hand needs an account connected with your own Meta app.");
     case "connection_lost":
       return t("The connection to Instagram is lost. Reconnect first.");
+    case "contact_stopped":
+      return t("This person opted out of automated messages");
+    case "contact_paused":
+      return pausedUntil
+        ? personPauseText(pausedUntil, { t, locale })
+        : t("Automated messages to this person are paused");
     case "worker_outdated":
       return t("The sending service is not updated yet. Try again later.");
     case "rate_limited":
@@ -167,7 +191,11 @@ function StatusLine({ row }: { row: CommentRow }) {
       {t("No DM")}
       {last && (
         <span className="block text-xs" title={last.errorMessage ?? undefined}>
-          {last.status === "FAILED"
+          {last.status === "FAILED" && last.errorMessage === BLOCKED_STOPPED_MESSAGE
+            ? t("This person opted out of automated messages")
+            : last.status === "FAILED" && last.errorMessage === BLOCKED_PAUSED_MESSAGE
+            ? t("Automated messages to this person are paused")
+            : last.status === "FAILED"
             ? t("Not sent with “{campaign}”: Instagram refused it.", { campaign })
             : last.status === "SKIPPED_DEDUP"
               ? t("Not sent with “{campaign}”: another campaign answers this comment.", { campaign })
@@ -354,6 +382,15 @@ export function CommentCard({
         </p>
       )}
       {block?.kind === "connection-lost" && <ReconnectButton />}
+      {(block?.kind === "contact-stopped" || block?.kind === "contact-paused") &&
+        row.contactId && (
+          <a
+            href={`/contacts/${encodeURIComponent(row.contactId)}`}
+            className="inline-block text-xs text-muted underline hover:text-foreground"
+          >
+            {t("Open contact")}
+          </a>
+        )}
       {notice && (
         <p role="status" className="text-xs text-error">
           {notice}

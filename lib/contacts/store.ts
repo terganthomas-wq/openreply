@@ -38,7 +38,24 @@ export interface ContactSummary {
   id: string;
   username: string | null;
   lastInteractionAt: Date | null;
+  // B5 (lib/conversation/automation-block.ts): whether automated messages
+  // may go to the person. Optional, so a caller that builds a contact itself
+  // reads as one without a pause or a stop.
+  automationPausedUntil?: Date | null;
+  automationPauseReason?: string | null;
+  automationStoppedAt?: Date | null;
 }
+
+// What every contact read here returns: the person, their window and their
+// B5 state, which each send checks before it calls Meta.
+const SUMMARY_SELECT = {
+  id: true,
+  username: true,
+  lastInteractionAt: true,
+  automationPausedUntil: true,
+  automationPauseReason: true,
+  automationStoppedAt: true,
+} satisfies Prisma.ContactSelect;
 
 // Callers add one to four tags at a time; this only bounds a runaway list.
 const MAX_TAGS_PER_CALL = 100;
@@ -99,7 +116,7 @@ function upsertContact({
     // Taps and DMs carry no handle, so they must not erase the one a comment
     // stored. Any update also bumps updatedAt, the "last seen" time.
     update: { recipientHash, ...(username ? { username } : {}) },
-    select: { id: true, username: true, lastInteractionAt: true },
+    select: SUMMARY_SELECT,
   });
 }
 
@@ -129,7 +146,7 @@ export async function findContact({
       igsid,
       ...(recordedBy ? { createdAt: { lte: recordedBy } } : {}),
     },
-    select: { id: true, username: true, lastInteractionAt: true },
+    select: SUMMARY_SELECT,
   });
   if (!contact) return null;
 

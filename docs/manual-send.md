@@ -49,7 +49,11 @@ press "Send DM".
   send attempts left for it, and Instagram still has the comment
   (`/{comment-id}?fields=id,text,timestamp,from{id,username},media{id}`),
   under one of the account's newest posts, within 7 days and not by the
-  account itself. Then it queues the worker's `process-comment` job with
+  account itself, and its author has not opted out and is not paused by a
+  hand-off word or by the owner ([human hand-off](human-handoff.md): refused
+  with 409 `contact_stopped`, or `contact_paused` with `pausedUntil`, both
+  with the author's `contactId` when there is one; a pause after the owner's
+  own reply does not refuse it). Then it queues the worker's `process-comment` job with
   `source: "MANUAL"`, `forceAutomationId` and `publicReplyOverride`, and
   answers `202 { "success": true, "queued": true, "scheduledAt": "…" }`. A
   refusal names its `reason`, which the page shows in the reader's language.
@@ -79,6 +83,14 @@ press "Send DM".
   for good, so no webhook, sweep or catch-up job posts it, not even while the
   manual DM is still on its way or after Instagram refused it. Only a later
   manual send with it switched on opens it again.
+- A row of an author who opted out or is paused that way says so ("This
+  person opted out of automated messages", "Automated messages to this
+  person are paused until …"), links to the contact ("Open contact"), and
+  "Send DM" is off (the page reads the state from the database with the
+  comments). A manual send queued just before the state began is not sent
+  by the worker either: its row is FAILED with "Not sent: automated messages
+  to this person are paused" or "… the person opted out of automated
+  messages", without using an attempt.
 - The page then shows "Sending…" and asks the DM log (not Instagram) every
   three seconds for the outcome, until a minute after the send is due. A
   send that waits behind others says when it goes out.

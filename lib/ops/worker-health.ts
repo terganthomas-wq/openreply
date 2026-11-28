@@ -1,4 +1,5 @@
 import { MANUAL_SEND_FEATURE } from "@/lib/comments/manual";
+import { CONVERSATION_CONTROLS_FEATURE } from "@/lib/conversation/controls";
 import { getRedisConnection } from "@/lib/queue/client";
 
 const WORKER_HEALTH_KEY = "health:worker:dm";
@@ -11,7 +12,11 @@ const WORKER_HEARTBEAT_TTL_SECONDS = 120;
  * (deploy/README.de.md, Updates): a feature whose jobs an older worker would
  * misread waits until the running worker names it.
  */
-export const WORKER_FEATURES: readonly string[] = [MANUAL_SEND_FEATURE];
+export const WORKER_FEATURES: readonly string[] = [
+  MANUAL_SEND_FEATURE,
+  // B5: the hand-off, stop and start words; the settings card names a worker without it.
+  CONVERSATION_CONTROLS_FEATURE,
+];
 
 export interface WorkerHeartbeat {
   status: "running";

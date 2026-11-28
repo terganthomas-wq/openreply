@@ -58,7 +58,20 @@ export interface CommentRow extends CommentStatus {
   question: boolean;
   /** The campaign that would answer it on its own (the sweep's rule). */
   match: { id: string; name: string } | null;
+  /**
+   * B5: the author opted out, or automated messages to them are paused (a
+   * hand-off or the owner's pause; a pause after the owner's own reply does
+   * not count here). Absent or null: nothing keeps a send back.
+   */
+  contactBlock?: ContactBlock | null;
+  /** The author's contact, for "Kontakt öffnen". */
+  contactId?: string | null;
 }
+
+/** B5: why the author gets no DM now (lib/conversation/automation-block.ts). */
+export type ContactBlock =
+  | { kind: "stopped"; since: string }
+  | { kind: "paused"; until: string };
 
 /** A campaign the page can send: the account's campaigns with a DM text. */
 export interface CampaignOption {
@@ -98,6 +111,8 @@ export type SendBlock =
   | { kind: "sending" }
   | { kind: "too-old" }
   | { kind: "connection-lost" }
+  | { kind: "contact-stopped" }
+  | { kind: "contact-paused"; until: string }
   | { kind: "paused"; until: string }
   | { kind: "attempts" }
   | { kind: "no-campaign" };
@@ -127,9 +142,10 @@ export function defaultPublicReply(row: CommentRow): boolean {
 /**
  * Why the row cannot be sent right now. In this order: its DM went out or
  * may have (Instagram allows one per comment), the 7 days are over, the
- * account's connection is lost (A1: reconnect first), the account is paused
- * for a Meta limit, a send is under way, no campaign is chosen, the chosen
- * campaign used up its attempts for this comment.
+ * account's connection is lost (A1: reconnect first), the author opted out
+ * or is paused (B5), the account is paused for a Meta limit, a send is
+ * under way, no campaign is chosen, the chosen campaign used up its attempts
+ * for this comment.
  */
 export function sendBlock({
   row,
@@ -151,6 +167,10 @@ export function sendBlock({
   }
   if (!withinPrivateReplyWindow(row.timestamp, now)) return { kind: "too-old" };
   if (connectionLostAt) return { kind: "connection-lost" };
+  if (row.contactBlock?.kind === "stopped") return { kind: "contact-stopped" };
+  if (row.contactBlock?.kind === "paused" && Date.parse(row.contactBlock.until) > now) {
+    return { kind: "contact-paused", until: row.contactBlock.until };
+  }
   if (pausedUntil && Date.parse(pausedUntil) > now) {
     return { kind: "paused", until: pausedUntil };
   }

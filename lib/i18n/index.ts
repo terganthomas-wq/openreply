@@ -57,6 +57,9 @@ const labels: Record<string, StaticMessageKey> = {
   PLAN_LIMIT: "Plan limit",
   OFFER_ARCHIVED: "Offer deleted",
   ACCOUNT_UNAVAILABLE: "Account unavailable",
+  // B5: the person asked for a person or was paused, or opted out.
+  CONTACT_PAUSED: "Automation paused for this person",
+  CONTACT_STOPPED: "Person opted out",
   all: "All",
   active: "Active",
   paused: "Paused",

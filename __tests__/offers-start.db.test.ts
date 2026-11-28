@@ -135,6 +135,8 @@ function withStaleRead(method: "findMany" | "findUnique", staleResult: unknown) 
     automation: realDb.automation,
     contact: realDb.contact,
     contactTag: realDb.contactTag,
+    // B5: the start reads the person's opt-out record.
+    conversationOptOut: realDb.conversationOptOut,
     offer: realDb.offer,
     operationalEvent: realDb.operationalEvent,
     contactOffer: {

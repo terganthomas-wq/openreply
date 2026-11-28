@@ -391,9 +391,9 @@ describe("a connect that failed", () => {
 });
 
 describe("the question before Trennen", () => {
-  it("says what goes with the account, with the counts, and that connecting again keeps everything", () => {
+  it("says what goes with the account, with the counts, that connecting again keeps everything, and that opt-outs stay (B5)", () => {
     expect(disconnectConfirmText(createI18n("de"), { account: "studio", campaigns: 3, contacts: 41 })).toBe(
-      "@studio trennen? Dabei wird auch alles gelöscht, was zu diesem Konto gehört: die Kampagnen (3), die Kontakte mit Tags und Angebotsverlauf (41), die DM-Protokolle, die Link-Statistik und der Follower-Verlauf. Das lässt sich nicht rückgängig machen. Um eine Verbindung zu reparieren, tippe stattdessen auf „Instagram verbinden“: Beim Neu-Verbinden bleibt alles erhalten."
+      "@studio trennen? Dabei wird auch alles gelöscht, was zu diesem Konto gehört: die Kampagnen (3), die Kontakte mit Tags und Angebotsverlauf (41), die DM-Protokolle, die Link-Statistik und der Follower-Verlauf. Das lässt sich nicht rückgängig machen. Um eine Verbindung zu reparieren, tippe stattdessen auf „Instagram verbinden“: Beim Neu-Verbinden bleibt alles erhalten. Abmeldungen bleiben auch nach dem Neu-Verbinden bestehen."
     );
     expect(disconnectConfirmText(createI18n("en"), { account: "studio", campaigns: 1, contacts: 0 })).toContain(
       "its campaigns (1), its contacts with their tags and offer history (0)"

@@ -39,7 +39,11 @@ import {
   sendClaimedPostback,
   sendPostbackOnce,
 } from "./send-helpers";
-import type { Prisma } from "@/app/generated/prisma/client";
+import type {
+  InstagramAccount,
+  Prisma,
+  Workspace,
+} from "@/app/generated/prisma/client";
 import type { RateLimitError } from "@/lib/meta/client";
 import {
   boundCampaignsFirst,
@@ -71,6 +75,23 @@ import {
   messageJobId,
   scrubUnsentDmLogs,
 } from "@/lib/conversation/unsent";
+import {
+  blocksDirectAnswers,
+  sendDecision,
+  type AutomationBlock,
+} from "@/lib/conversation/automation-block";
+import {
+  blockedMessage,
+  CONTACT_STATE_SELECT,
+  heldJobId,
+  logConversationEvent,
+  personBlock,
+  queueHeldCopy,
+} from "@/lib/conversation/automation-state";
+import {
+  handleControlMessage,
+  type ControlAccount,
+} from "@/lib/conversation/control-messages";
 import { lostTapAnswered } from "@/lib/instagram/lost-tap-records";
 import { LOST_TAP_SPACING_MS } from "@/lib/instagram/lost-tap-state";
 import { runLostTapSearch } from "@/lib/instagram/lost-tap-search";
@@ -88,6 +109,7 @@ import {
   POSTBACK_JOB_NAME,
   FOLLOWUP_JOB_NAME,
   OFFER_JOB_NAME,
+  STANDBY_MESSAGE_JOB_NAME,
   type DmQueueJob,
   type ProcessCatchUpJob,
   type ProcessCommentJob,
@@ -922,6 +944,79 @@ async function refusedWithAccount(
     : null;
 }
 
+/**
+ * B5: a comment from a person whose state keeps every answer back (a stop,
+ * or a pause they asked for or the owner set; a pause after the owner's own
+ * reply does not, blocksDirectAnswers). Nothing is sent or posted for any
+ * campaign of the comment, no attempt is used and no row is written, so the
+ * sweep answers a comment still in its 72 hours once a pause has ended. A
+ * manual send writes its campaign's row FAILED with the reason instead, so
+ * the Kommentare page says why (a send queued just before the state began).
+ * One INFO event per comment.
+ */
+async function commentKeptBack({
+  job,
+  automation,
+  block,
+  contactId,
+  manual,
+  matchedKeyword,
+}: {
+  job: Job<ProcessCommentJob>;
+  automation: { id: string; workspaceId: string; instagramAccountId: string };
+  block: AutomationBlock;
+  contactId: string | null;
+  manual: boolean;
+  matchedKeyword: string | null;
+}): Promise<void> {
+  const { commentId, commenterId, commenterName, commentText } = job.data;
+  const reason = blockedMessage(block);
+  if (manual) {
+    const { count } = await prisma.dmLog.updateMany({
+      where: {
+        automationId: automation.id,
+        commentId,
+        status: { not: "SENT" },
+        dmDeliveryUnconfirmed: false,
+      },
+      data: { status: "FAILED", errorMessage: reason },
+    });
+    if (count === 0) {
+      try {
+        await prisma.dmLog.create({
+          data: {
+            workspaceId: automation.workspaceId,
+            automationId: automation.id,
+            instagramAccountId: automation.instagramAccountId,
+            commenterId,
+            commenterName,
+            commentText,
+            commentId,
+            matchedKeyword,
+            status: "FAILED",
+            errorMessage: reason,
+          },
+        });
+      } catch (error) {
+        // The row is there after all and says the DM went out: leave it.
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
+  }
+  await logConversationEvent({
+    workspaceId: automation.workspaceId,
+    kind: "comment-kept-back",
+    message:
+      block.kind === "stopped"
+        ? "Comment not answered: the person opted out of automated messages"
+        : "Comment not answered: automated messages to this person are paused",
+    userId: commenterId,
+    contactId,
+    details: { automationId: automation.id, commentId, manual },
+  });
+  console.log(`[DM Worker] Comment ${commentId}: ${reason}`);
+}
+
 async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   const {
     instagramAccountId,
@@ -1056,6 +1151,28 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         username: commenterName ?? null,
       });
       contactId = contact?.id ?? null;
+      // B5: the person's state, read once per comment before anything is
+      // checked, claimed, reserved or sent, its opt-out record included
+      // (lib/conversation/automation-state.ts). A stop, a hand-off or the
+      // owner's pause keeps every campaign of the comment back; a pause after
+      // the owner's own reply does not: the comment is the person's own.
+      const block = await personBlock({
+        contact,
+        workspaceId: automation.workspaceId,
+        businessInstagramId: instagramAccountId,
+        igsid: commenterId,
+      });
+      if (block && blocksDirectAnswers(block)) {
+        await commentKeptBack({
+          job,
+          automation,
+          block,
+          contactId,
+          manual,
+          matchedKeyword: matchResult.matchedKeyword,
+        });
+        return;
+      }
     }
 
     if (!hasInstagramCredentials(automation.instagramAccount)) {
@@ -1964,12 +2081,14 @@ async function findConversationCampaign<
 }
 
 /**
- * The contact a read fallback or a follow-up reads Instagram's 24-hour
- * messaging window from: `lastInteractionAt`, the person's last button tap or
- * DM. One lookup by its unique key, bound to the campaign's workspace as the
- * name lookup is (lib/instagram/recipient-name.ts). Never created: null when
- * there is none (a deleted contact stays deleted), and a person who only
- * commented has one without an interaction, which is no window either.
+ * The contact a button tap, a read fallback or a follow-up reads the
+ * person's state from (B5: paused or stopped, lib/conversation/automation-block.ts)
+ * and Instagram's 24-hour messaging window: `lastInteractionAt`, the
+ * person's last button tap or DM. One lookup by its unique key, bound to the
+ * campaign's workspace as the name lookup is (lib/instagram/recipient-name.ts).
+ * Never created: null when there is none (a deleted contact stays deleted),
+ * and a person who only commented has one without an interaction, which is
+ * no window either.
  */
 async function findConversationContact(
   automation: { workspaceId: string; instagramAccountId: string },
@@ -1983,7 +2102,7 @@ async function findConversationContact(
       },
       workspaceId: automation.workspaceId,
     },
-    select: { id: true, lastInteractionAt: true },
+    select: { id: true, lastInteractionAt: true, ...CONTACT_STATE_SELECT },
   });
 }
 
@@ -2023,6 +2142,91 @@ async function recordUnansweredTap(job: Job<ProcessPostbackJob>): Promise<void> 
   } catch (error) {
     console.error("[DM Worker] Failed to record the tap:", formatError(error));
   }
+}
+
+/**
+ * B5: what a button tap, a follow re-check, a lost tap or a read fallback
+ * does about the person's state (lib/conversation/automation-block.ts):
+ * false when it goes on. A tap is the person's own action: it is answered
+ * during a pause after the owner's reply by hand, and otherwise waits for a
+ * pause's end while the window from the tap allows it, as
+ * postback_<claim>_held_<n> (the same claim, so it can never deliver this tap
+ * twice). A read fallback is the app's own message and waits the same way
+ * during any pause. A stop, or a pause that outlasts the window, ends it: a
+ * link that waited for an account pause is logged FAILED with the reason. A
+ * real tap kept back is still recorded with its time: it opened the window.
+ * Nothing here calls Meta.
+ */
+async function tapKeptBack({
+  job,
+  automation,
+  contact,
+  operationId,
+  tapId,
+  pauseCopy,
+}: {
+  job: Job<ProcessPostbackJob>;
+  automation: { id: string; workspaceId: string; instagramAccountId: string };
+  contact: ({ id: string; lastInteractionAt: Date | null } & Partial<ContactSummary>) | null;
+  operationId: string;
+  tapId: string;
+  pauseCopy: boolean;
+}): Promise<boolean> {
+  const { userId, instagramAccountId } = job.data;
+  const fallback = Boolean(job.data.fallback);
+  const block = await personBlock({
+    contact,
+    workspaceId: automation.workspaceId,
+    businessInstagramId: instagramAccountId,
+    igsid: userId,
+  });
+  if (!block) return false;
+  const baseJobId = `postback_${operationId}`;
+  // A read fallback's copy runs a full jitter after every tap's and DM's
+  // copy for the same pause, as for the account's pause (holdTapForPause):
+  // a link those deliver first makes it stand back instead of sending the
+  // link a second time.
+  const after = fallback ? PAUSE_JITTER_MS : 0;
+  const decision = sendDecision({
+    block,
+    kind: fallback ? "app" : "direct",
+    // A read fallback opens no window: only one the person opened counts.
+    windowFrom: latestTime(contact?.lastInteractionAt, fallback ? null : tapTime(job)),
+    held: job.data.heldRequeue,
+    jitterMs: after + pauseJitterMs(heldJobId(baseJobId, job.data.heldRequeue).jobId),
+  });
+  if (decision.action === "send") return false;
+
+  if (!fallback && !job.data.followRecheck) {
+    await ensureContactSafe({
+      workspaceId: automation.workspaceId,
+      instagramAccountId: automation.instagramAccountId,
+      igsid: userId,
+      interactionAt: new Date(tapTime(job)),
+    });
+  }
+  if (decision.action === "hold") {
+    await queueHeldCopy({
+      name: POSTBACK_JOB_NAME,
+      data: {
+        ...job.data,
+        ...(fallback ? {} : { tappedAt: tapTime(job) }),
+        tapId,
+      },
+      baseJobId,
+      held: job.data.heldRequeue,
+      until: decision.until + after,
+    });
+    return true;
+  }
+  if (pauseCopy || job.data.heldRequeue) {
+    await settleWaitingReveal(automation.id, userId, blockedMessage(block));
+  }
+  console.log(
+    `[DM Worker] ${fallback ? "Read fallback" : "Tap"} not answered: ${blockedMessage(block)}`,
+    job.id
+  );
+  return true;
 }
 
 /**
@@ -2100,6 +2304,24 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   // instead of only firing once per person.
   const dedupeId = `reveal:${userId}`;
 
+  // This tap, by Instagram's message id. A follow re-check carries the mid
+  // of the tap it repeats, a redelivered webhook the same mid again, and a
+  // copy queued for the account's pause (or held for the person's, B5) the
+  // id of the tap it copies.
+  const tapId = job.data.tapId ?? job.data.mid ?? job.id ?? payload;
+  const operationId = createHash("sha256")
+    .update(JSON.stringify([
+      automation.instagramAccountId,
+      automation.id,
+      userId,
+      tapId,
+    ]))
+    .digest("hex");
+
+  // One contact lookup: the person's state (B5) and, for a read fallback,
+  // Instagram's window (B8).
+  const knownContact = await findConversationContact(automation, userId);
+
   if (fallback) {
     const existingReveal = await prisma.dmLog.findUnique({
       where: {
@@ -2141,7 +2363,26 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
       select: { id: true },
     });
     if (answeredByDm) return;
+  }
 
+  // B5: a stopped person gets nothing; a paused one gets the answer to their
+  // own tap only while the pause came from the owner's reply by hand, and a
+  // read fallback (the app's own message) waits for the pause's end while
+  // the window allows (tapKeptBack). Before every Meta call.
+  if (
+    await tapKeptBack({
+      job,
+      automation,
+      contact: knownContact,
+      operationId,
+      tapId,
+      pauseCopy,
+    })
+  ) {
+    return;
+  }
+
+  if (fallback) {
     // Reading a DM opens no messaging window (Meta does not count a read),
     // and Meta refuses a message outside it. So the fallback asks Instagram
     // nothing (no name, no follow check, no send), reserves and records
@@ -2150,8 +2391,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     // so someone who typed a reply after reading still gets the link, and
     // before the account's pause: without a window there is nothing to wait
     // for.
-    const windowContact = await findConversationContact(automation, userId);
-    if (!withinWindow(windowContact?.lastInteractionAt)) {
+    if (!withinWindow(knownContact?.lastInteractionAt)) {
       console.log(
         "[DM Worker] Read fallback skipped: no open messaging window",
         job.id
@@ -2199,19 +2439,6 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     }
     return;
   }
-
-  // This tap, by Instagram's message id. A follow re-check carries the mid
-  // of the tap it repeats, a redelivered webhook the same mid again, and a
-  // copy queued for the account's pause the id of the tap it copies.
-  const tapId = job.data.tapId ?? job.data.mid ?? job.id ?? payload;
-  const operationId = createHash("sha256")
-    .update(JSON.stringify([
-      automation.instagramAccountId,
-      automation.id,
-      userId,
-      tapId,
-    ]))
-    .digest("hex");
 
   // The tapper becomes, or stays, a contact. A tap opens Instagram's 24-hour
   // messaging window, so it stamps the tap's time. A read fallback is no
@@ -2750,6 +2977,56 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
   // asked at all, and Diagnostics says why. Read once, before the account's
   // pause, whose wait counts the same window.
   const contact = await findConversationContact(automation, userId);
+
+  // B5: the follow-up is the app's own message. A stop ends it; any pause
+  // holds it until the pause ends while the window allows it, as
+  // followup_<campaign>_<person>_held_<n>; otherwise it is not sent.
+  const block = await personBlock({
+    contact,
+    workspaceId: automation.workspaceId,
+    businessInstagramId: instagramAccountId,
+    igsid: userId,
+  });
+  if (block) {
+    const baseJobId = `followup_${automation.id}_${userId}`;
+    const decision = sendDecision({
+      block,
+      kind: "app",
+      windowFrom: contact?.lastInteractionAt,
+      held: job.data.heldRequeue,
+      jitterMs: pauseJitterMs(heldJobId(baseJobId, job.data.heldRequeue).jobId),
+    });
+    if (decision.action === "hold") {
+      try {
+        await queueHeldCopy({
+          name: FOLLOWUP_JOB_NAME,
+          data: job.data,
+          baseJobId,
+          held: job.data.heldRequeue,
+          until: decision.until,
+        });
+      } catch (error) {
+        console.error(
+          "[DM Worker] Follow-up not held for the person's pause:",
+          formatError(error)
+        );
+      }
+      return;
+    }
+    if (decision.action !== "send") {
+      await logWorkerEvent({
+        workspaceId: automation.workspaceId,
+        level: "INFO",
+        message:
+          block.kind === "stopped"
+            ? "Follow-up not sent: the person opted out of automated messages"
+            : "Follow-up not sent: automation paused for this person",
+        payload: { automationId: automation.id, userId },
+      });
+      return;
+    }
+  }
+
   if (!contact || !withinWindow(contact.lastInteractionAt)) {
     await logWorkerEvent({
       workspaceId: automation.workspaceId,
@@ -3022,32 +3299,63 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
  */
 async function answerMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
+  // B5: a DM in standby (another app receives the conversation): only its
+  // control word counts. No campaign answers it, and its sender is not
+  // recorded as writing to the app.
+  const standby = job.name === STANDBY_MESSAGE_JOB_NAME;
 
-  const automations = await prisma.automation.findMany({
-    where: {
-      ...connectionScope(job.data),
-      dmTriggerEnabled: true,
-      isActive: true,
-      instagramAccount: { instagramId: instagramAccountId },
-    },
-    include: {
-      instagramAccount: true,
-      workspace: true,
-      trackedLinks: {
-        select: { slug: true, label: true, destinationUrl: true },
-        orderBy: TRACKED_LINK_ORDER,
-      },
-    },
-    orderBy: { createdAt: "asc" },
-  });
+  const automations = standby
+    ? []
+    : await prisma.automation.findMany({
+        where: {
+          ...connectionScope(job.data),
+          dmTriggerEnabled: true,
+          isActive: true,
+          instagramAccount: { instagramId: instagramAccountId },
+        },
+        include: {
+          instagramAccount: true,
+          workspace: true,
+          trackedLinks: {
+            select: { slug: true, label: true, destinationUrl: true },
+            orderBy: TRACKED_LINK_ORDER,
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      });
 
+  const account = await messageAccount(job, automations[0]);
   // Every inbound DM records its sender as a contact, whether or not a
   // campaign answers it: the DM opens Instagram's 24-hour messaging window,
   // which later messages to this person depend on.
-  const contact = await recordMessageSender(job, automations[0]);
+  const contact = standby || !account ? null : await recordMessageSender(job, account);
   // The name the contact has stored. A DM carries no handle, so a name found
   // below is stored once, not again for every matching campaign.
   let contactName = contact?.username ?? null;
+
+  // B5: a hand-off, stop or start word (lib/conversation/control-messages.ts).
+  // No campaign answers it, and its confirmation is the one automated
+  // message that goes out regardless of the person's state.
+  if (account) {
+    const handled = await handleControlMessage({
+      job,
+      account,
+      contact,
+      standby,
+      messageTime: messageTime(job),
+      holdForPause: (resumeAt, kind) =>
+        holdConversation({
+          name: MESSAGE_JOB_NAME,
+          data: { ...job.data, receivedAt: messageTime(job), control: kind },
+          baseJobId: messageJobId(instagramAccountId, messageId),
+          instagramAccountId,
+          resumeAt,
+          windowFrom: messageTime(job),
+        }),
+    });
+    if (handled === "handled") return;
+  }
+  if (standby) return;
 
   const dedupeId = `dm:${messageId}`;
 
@@ -3065,12 +3373,19 @@ async function answerMessage(job: Job<ProcessMessageJob>): Promise<void> {
       : [];
   });
 
-  if (job.data.pauseRequeue) {
+  if (job.data.pauseRequeue || job.data.heldRequeue) {
     await settleUnansweredDm(
       job,
       answering.map(({ automation }) => automation.id)
     );
   }
+  if (answering.length === 0) return;
+
+  // B5: the answer to the person's own DM. A stop keeps it back, and so
+  // does a pause the person asked for or the owner set, which holds the DM
+  // until the pause ends while the window from this DM allows it. A pause
+  // after the owner's own reply lets it through.
+  if (account && (await dmAnswerKeptBack(job, account, contact))) return;
 
   for (const { automation, matchedKeyword } of answering) {
     const existingLog = await prisma.dmLog.findUnique({
@@ -3437,36 +3752,65 @@ async function answerMessage(job: Job<ProcessMessageJob>): Promise<void> {
 }
 
 /**
+ * The account an inbound DM arrived on, with its workspace's conversation
+ * controls (B5). A campaign that may answer it already holds both; without
+ * one the account is looked up, once. Null for a job bound to a connection
+ * that has since been replaced (it is not credited to the new one, just as
+ * its campaigns are not, connectionScope), for an unknown account, and on a
+ * database error, which is logged: the DM is still handled as far as it can.
+ */
+async function messageAccount(
+  job: Job<ProcessMessageJob> | Job<ProcessDmSenderJob>,
+  campaign:
+    | {
+        instagramAccountId: string;
+        workspaceId: string;
+        instagramAccount: InstagramAccount;
+        workspace: Workspace;
+      }
+    | undefined
+): Promise<ControlAccount | null> {
+  const { instagramAccountId, accountConnectionId } = job.data;
+  try {
+    const account: ControlAccount | null = campaign
+      ? {
+          ...campaign.instagramAccount,
+          // The campaign's own: a campaign belongs to its account's workspace.
+          id: campaign.instagramAccountId,
+          workspaceId: campaign.workspaceId,
+          workspace: { conversationControls: campaign.workspace.conversationControls ?? null },
+        }
+      : await prisma.instagramAccount.findUnique({
+          where: { instagramId: instagramAccountId },
+          include: { workspace: { select: { conversationControls: true } } },
+        });
+    if (!account || (accountConnectionId && account.id !== accountConnectionId)) {
+      return null;
+    }
+    return account;
+  } catch (error) {
+    console.error(
+      "[DM Worker] Failed to look up the DM's account:",
+      formatError(error)
+    );
+    return null;
+  }
+}
+
+/**
  * Record the sender of an inbound DM, with or without text, as a contact,
- * stamped with the time of the DM. A campaign that may answer it already
- * names the account; without one the account is looked up. Best effort,
- * like every contact write on a send path: a failure is logged and the DM is
- * still handled.
+ * stamped with the time of the DM. Best effort, like every contact write on
+ * a send path: a failure is logged and the DM is still handled.
  */
 async function recordMessageSender(
   job: Job<ProcessMessageJob> | Job<ProcessDmSenderJob>,
-  campaign: { instagramAccountId: string; workspaceId: string } | undefined
+  account: { id: string; workspaceId: string }
 ): Promise<ContactSummary | null> {
-  const { instagramAccountId, accountConnectionId, senderId } = job.data;
   try {
-    const account = campaign
-      ? { id: campaign.instagramAccountId, workspaceId: campaign.workspaceId }
-      : await prisma.instagramAccount.findUnique({
-          where: { instagramId: instagramAccountId },
-          select: { id: true, workspaceId: true },
-        });
-    // A job bound to a connection that has since been replaced is not
-    // credited to the new one, just as its campaigns are not (connectionScope).
-    if (
-      !account ||
-      (accountConnectionId && account.id !== accountConnectionId)
-    ) {
-      return null;
-    }
     return await ensureContactSafe({
       workspaceId: account.workspaceId,
       instagramAccountId: account.id,
-      igsid: senderId,
+      igsid: job.data.senderId,
       interactionAt: new Date(messageTime(job)),
     });
   } catch (error) {
@@ -3476,6 +3820,65 @@ async function recordMessageSender(
     );
     return null;
   }
+}
+
+/**
+ * B5: whether the answer to a DM keyword is kept back by the person's state
+ * (true) or goes on (false). A stop keeps it back, and so does a pause the
+ * person asked for or the owner set; a pause after the owner's own reply
+ * does not. A pause that ends while the window from the DM is still open
+ * holds the DM until then, as message_<account>_<mid>_held_<n> (an unsend
+ * removes it like the DM's other jobs). Otherwise a reply that waited for an
+ * account pause is logged FAILED with the reason.
+ */
+async function dmAnswerKeptBack(
+  job: Job<ProcessMessageJob>,
+  account: ControlAccount,
+  contact: ContactSummary | null
+): Promise<boolean> {
+  const { instagramAccountId, accountConnectionId, messageId, senderId } = job.data;
+  const block = await personBlock({
+    contact,
+    workspaceId: account.workspaceId,
+    businessInstagramId: account.instagramId,
+    igsid: senderId,
+  });
+  if (!block) return false;
+  const baseJobId = messageJobId(instagramAccountId, messageId);
+  const decision = sendDecision({
+    block,
+    kind: "direct",
+    windowFrom: latestTime(contact?.lastInteractionAt, messageTime(job)),
+    held: job.data.heldRequeue,
+    jitterMs: pauseJitterMs(heldJobId(baseJobId, job.data.heldRequeue).jobId),
+  });
+  if (decision.action === "send") return false;
+  if (decision.action === "hold") {
+    // A copy would carry the text of a DM the person took back.
+    if (await isMarkedUnsent(messageId)) return true;
+    await queueHeldCopy({
+      name: MESSAGE_JOB_NAME,
+      data: { ...job.data, receivedAt: messageTime(job) },
+      baseJobId,
+      held: job.data.heldRequeue,
+      until: decision.until,
+    });
+    return true;
+  }
+  if (job.data.pauseRequeue || job.data.heldRequeue) {
+    await prisma.dmLog.updateMany({
+      where: {
+        commentId: `dm:${messageId}`,
+        status: "PENDING",
+        ...(accountConnectionId
+          ? { instagramAccountId: accountConnectionId }
+          : { instagramAccount: { instagramId: instagramAccountId } }),
+      },
+      data: { status: "FAILED", errorMessage: blockedMessage(block) },
+    });
+  }
+  console.log(`[DM Worker] DM ${job.id} not answered: ${blockedMessage(block)}`);
+  return true;
 }
 
 /**
@@ -3490,7 +3893,8 @@ async function recordMessageSender(
  */
 async function processDmSender(job: Job<ProcessDmSenderJob>): Promise<void> {
   if (await isMarkedUnsent(job.data.messageId)) return;
-  await recordMessageSender(job, undefined);
+  const account = await messageAccount(job, undefined);
+  if (account) await recordMessageSender(job, account);
 }
 
 async function dispatchJob(job: Job<DmQueueJob>): Promise<void> {
@@ -3500,7 +3904,9 @@ async function dispatchJob(job: Job<DmQueueJob>): Promise<void> {
   if (job.name === FOLLOWUP_JOB_NAME) {
     return processFollowUp(job as Job<ProcessFollowUpJob>);
   }
-  if (job.name === MESSAGE_JOB_NAME) {
+  // B5: a DM in standby runs the message job's start (B6's marker check)
+  // and then only its control word.
+  if (job.name === MESSAGE_JOB_NAME || job.name === STANDBY_MESSAGE_JOB_NAME) {
     return processMessage(job as Job<ProcessMessageJob>);
   }
   if (job.name === DM_SENDER_JOB_NAME) {

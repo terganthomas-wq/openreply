@@ -273,6 +273,50 @@ export function parseMessageEvents(
 }
 
 /**
+ * B5: the DMs with text a person sent while another app is the
+ * conversation's primary receiver (Meta's Handover Protocol): the same items
+ * as parseMessageEvents, in `standby`. Only the stop, start and hand-off
+ * words count there (a job of its own, STANDBY_MESSAGE_JOB_NAME): someone
+ * who writes "Stopp" is opted out wherever they write it.
+ */
+export function parseStandbyMessageEvents(
+  payload: WebhookPayload
+): WebhookMessageEvent[] {
+  const events: WebhookMessageEvent[] = [];
+
+  if (payload?.object !== "instagram" || !Array.isArray(payload.entry)) return events;
+
+  for (const entry of payload.entry) {
+    for (const item of Array.isArray(entry?.standby) ? entry.standby : []) {
+      const message = item?.message;
+      if (!message) continue;
+      if (
+        message.is_echo ||
+        message.is_deleted ||
+        message.is_unsupported ||
+        message.redacted
+      ) {
+        continue;
+      }
+      const text = typeof message.text === "string" ? message.text.trim() : "";
+      const messageId = message.mid;
+      const senderId = item.sender?.id;
+      const accountId = entry.id ?? item.recipient?.id;
+      if (!text || !messageId || !senderId || !accountId) continue;
+      if (senderId === accountId) continue;
+      events.push({
+        instagramAccountId: accountId,
+        messageId,
+        messageText: text,
+        senderId,
+      });
+    }
+  }
+
+  return events;
+}
+
+/**
  * Parse the inbound DMs a person sent that parseMessageEvents leaves out
  * because they carry no text a campaign could match: a photo, a video, a
  * voice note, a sticker, the heart, a shared post or reel, a story mention,

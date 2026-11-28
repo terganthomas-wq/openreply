@@ -55,6 +55,15 @@ import {
 import { manualSendPaceKey, reservePacedSlot } from "@/lib/queue/send-pacing";
 import { runningWorkerLacks } from "@/lib/ops/worker-health";
 import {
+  automationBlock,
+  blocksDirectAnswers,
+} from "@/lib/conversation/automation-block";
+import {
+  CONTACT_STATE_SELECT,
+  personBlock,
+} from "@/lib/conversation/automation-state";
+import { hashRecipientId } from "@/lib/tracking/server";
+import {
   COMMENTS_MAX_POSTS,
   COMMENTS_PER_POST,
   MANUAL_MATCHED_KEYWORD,
@@ -73,6 +82,7 @@ import type {
   CommentRow,
   CommentsPageData,
   CommentStatus,
+  ContactBlock,
 } from "./view";
 
 /** How long a read of the posts or of a post's comments is reused. */
@@ -380,6 +390,60 @@ async function logsByComment(
   return byComment;
 }
 
+/**
+ * B5: the authors who get no DM now, by IGSID: a stop (on their contact or
+ * an opt-out record of this business account), or a pause they asked for or
+ * the owner set. A pause after the owner's own reply does not count: a send
+ * by hand goes out then. Two queries, the database only.
+ */
+async function authorBlocks(
+  workspaceId: string,
+  account: { id: string; instagramId: string },
+  authorIds: string[],
+  now: number
+): Promise<Map<string, { block: ContactBlock | null; contactId: string | null }>> {
+  const byAuthor = new Map<string, { block: ContactBlock | null; contactId: string | null }>();
+  const ids = [...new Set(authorIds)];
+  if (ids.length === 0) return byAuthor;
+  const hashes = new Map(ids.map((id) => [hashRecipientId(id), id]));
+  const [contacts, optOuts] = await Promise.all([
+    prisma.contact.findMany({
+      where: { workspaceId, instagramAccountId: account.id, igsid: { in: ids } },
+      select: { id: true, igsid: true, ...CONTACT_STATE_SELECT },
+    }),
+    prisma.conversationOptOut.findMany({
+      where: {
+        workspaceId,
+        businessInstagramId: account.instagramId,
+        recipientHash: { in: [...hashes.keys()] },
+      },
+      select: { recipientHash: true, stoppedAt: true },
+    }),
+  ]);
+  for (const contact of contacts) {
+    const block = automationBlock(contact, now);
+    byAuthor.set(contact.igsid, {
+      contactId: contact.id,
+      block: !block || !blocksDirectAnswers(block)
+        ? null
+        : block.kind === "stopped"
+          ? { kind: "stopped", since: block.since.toISOString() }
+          : { kind: "paused", until: block.until.toISOString() },
+    });
+  }
+  for (const optOut of optOuts) {
+    const igsid = hashes.get(optOut.recipientHash);
+    if (!igsid) continue;
+    const known = byAuthor.get(igsid);
+    if (known?.block?.kind === "stopped") continue;
+    byAuthor.set(igsid, {
+      contactId: known?.contactId ?? null,
+      block: { kind: "stopped", since: optOut.stoppedAt.toISOString() },
+    });
+  }
+  return byAuthor;
+}
+
 /** A poll after a send: where these comments' DMs stand, from the database only. */
 export async function loadCommentStatuses({
   workspaceId,
@@ -496,11 +560,19 @@ export async function loadCommentsPage({
         withinPrivateReplyWindow(comment.timestamp, now)
     )
     .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-  const logs = await logsByComment(
-    workspaceId,
-    account.id,
-    visible.map((comment) => comment.id)
-  );
+  const [logs, authors] = await Promise.all([
+    logsByComment(
+      workspaceId,
+      account.id,
+      visible.map((comment) => comment.id)
+    ),
+    authorBlocks(
+      workspaceId,
+      account,
+      visible.map((comment) => comment.authorId as string),
+      now
+    ),
+  ]);
 
   const comments = visible.map((comment): CommentRow => {
     const match = campaignForComment(campaigns, {
@@ -517,6 +589,8 @@ export async function loadCommentsPage({
       ownerReplied: comment.ownerReplied,
       question: isQuestionComment(comment.text),
       match: match ? { id: match.campaign.id, name: match.campaign.name } : null,
+      contactBlock: authors.get(comment.authorId as string)?.block ?? null,
+      contactId: authors.get(comment.authorId as string)?.contactId ?? null,
       ...commentStatus(logs.get(comment.id) ?? [], now),
     };
   });
@@ -578,6 +652,8 @@ export type ManualSendReason =
   | "provider"
   | "connection_lost"
   | "worker_outdated"
+  | "contact_stopped"
+  | "contact_paused"
   | "paused"
   | "already_sent"
   | "attempts_used"
@@ -603,11 +679,14 @@ export type ManualSendResult =
       status: number;
       reason: ManualSendReason;
       error: string;
+      /** For paused (the account) and contact_paused (B5, the person): until when. */
       pausedUntil?: string;
       /** For connection_lost: since when (A1). */
       connectionLostAt?: string;
       /** For already_sent: where the comment's DM stands. */
       commentStatus?: CommentStatus;
+      /** For contact_stopped and contact_paused (B5): the author's contact. */
+      contactId?: string;
     };
 
 function refuse(
@@ -618,6 +697,7 @@ function refuse(
     pausedUntil?: string;
     connectionLostAt?: string;
     commentStatus?: CommentStatus;
+    contactId?: string;
   } = {}
 ): ManualSendResult {
   return { ok: false, status, reason, error, ...extra };
@@ -649,6 +729,8 @@ async function isAccountMedia(
  *   and the chosen campaign has attempts left for it;
  * - Instagram still has the comment, it is not the account's own, it is
  *   within the 7 days, and it is under one of the account's newest posts;
+ * - its author has not opted out and is not paused by a hand-off or by the
+ *   owner (B5; a pause after the owner's own reply lets the send through);
  * - the account has manual sends left for the hour
  *   (takeAccountManualSendSlot), and the comment is still within the 7 days
  *   at its slot.
@@ -793,6 +875,32 @@ export async function sendCommentManually({
       "too_old",
       "Instagram allows a DM only within 7 days of the comment"
     );
+  }
+
+  // B5: the author's state, the opt-out record of this business account
+  // included. The worker checks it again before it sends.
+  const author = await prisma.contact.findUnique({
+    where: {
+      instagramAccountId_igsid: { instagramAccountId: account.id, igsid: comment.from.id },
+    },
+    select: { id: true, workspaceId: true, ...CONTACT_STATE_SELECT },
+  });
+  const contact = author && author.workspaceId === workspaceId ? author : null;
+  const block = await personBlock({
+    contact,
+    workspaceId,
+    businessInstagramId: account.instagramId,
+    igsid: comment.from.id,
+    now,
+  });
+  if (block && blocksDirectAnswers(block)) {
+    const contactId = contact ? { contactId: contact.id } : {};
+    return block.kind === "stopped"
+      ? refuse(409, "contact_stopped", "This person opted out of automated messages", contactId)
+      : refuse(409, "contact_paused", "Automated messages to this person are paused", {
+          pausedUntil: block.until.toISOString(),
+          ...contactId,
+        });
   }
 
   if (!(await takeAccountManualSendSlot(account.instagramId))) {

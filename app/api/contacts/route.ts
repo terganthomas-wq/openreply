@@ -7,17 +7,40 @@
  * Dashboard only: contacts are personal data, so the service API (v1, MCP)
  * never exposes them. Every query names the workspace (R18): an id from
  * another workspace is a 404 like a missing one.
+ *
+ * B5 (Meta submission plan, part B): every contact carries whether automated
+ * messages to them are paused or stopped (`automation`), the list filters by
+ * it (?automation=paused|stopped), and owners and admins change it with
+ * PATCH ?id= (resume, pause, lift the opt-out, mark as opted out).
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import type { Prisma } from "@/app/generated/prisma/client";
 import { getCurrentWorkspaceId } from "@/lib/auth";
+import {
+  automationView,
+  HANDOFF_PAUSE_HOURS_LIMIT,
+} from "@/lib/conversation/automation-block";
+import {
+  CONTACT_STATE_SELECT,
+  cleanUpAfterStop,
+  eventTime,
+  liftStop,
+  logConversationEvent,
+  pauseContact,
+  pauseEnd,
+  resumeContact,
+  stopContact,
+  workspaceControls,
+} from "@/lib/conversation/automation-state";
 import {
   buildContactTimeline,
   HISTORY_CLICK_LIMIT,
   HISTORY_MESSAGE_LIMIT,
 } from "@/lib/contacts/history";
 import {
+  automationFilterOf,
   CONTACTS_MAX_PAGE_SIZE,
   CONTACTS_PAGE_SIZE,
   contactSearchTerm,
@@ -67,11 +90,18 @@ async function listContacts(params: URLSearchParams, workspaceId: string) {
   // Tag names are stored trimmed (lib/contacts/store.ts) and matched whole.
   const tag = params.get("tag")?.trim() ?? "";
   const account = params.get("instagramAccountId");
+  // B5: paused (a pause that runs, not stopped) or stopped.
+  const automation = automationFilterOf(params.get("automation"));
+  const now = new Date();
 
   const where: Prisma.ContactWhereInput = {
     workspaceId,
     ...(account && account !== "all" ? { instagramAccountId: account } : {}),
     ...(tag ? { tags: { some: { tag } } } : {}),
+    ...(automation === "stopped" ? { automationStoppedAt: { not: null } } : {}),
+    ...(automation === "paused"
+      ? { automationStoppedAt: null, automationPausedUntil: { gt: now } }
+      : {}),
     // A handle by any part and in any case; an Instagram-scoped id only whole.
     ...(term
       ? {
@@ -99,6 +129,7 @@ async function listContacts(params: URLSearchParams, workspaceId: string) {
         lastInteractionAt: true,
         createdAt: true,
         updatedAt: true,
+        ...CONTACT_STATE_SELECT,
         instagramAccount: { select: { username: true } },
         tags: {
           select: { tag: true, createdAt: true },
@@ -113,7 +144,15 @@ async function listContacts(params: URLSearchParams, workspaceId: string) {
   ]);
 
   return respond({
-    contacts,
+    contacts: contacts.map(
+      ({ automationPausedUntil, automationPauseReason, automationStoppedAt, ...contact }) => ({
+        ...contact,
+        automation: automationView(
+          { automationPausedUntil, automationPauseReason, automationStoppedAt },
+          now.getTime()
+        ),
+      })
+    ),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     ...(tags ? { tagCounts: tags } : {}),
   });
@@ -136,6 +175,8 @@ async function contactHistory(id: string) {
       lastInteractionAt: true,
       createdAt: true,
       updatedAt: true,
+      humanRequestedAt: true,
+      ...CONTACT_STATE_SELECT,
       instagramAccount: { select: { username: true } },
     },
   });
@@ -221,6 +262,9 @@ async function contactHistory(id: string) {
       lastInteractionAt: contact.lastInteractionAt,
       createdAt: contact.createdAt,
       updatedAt: contact.updatedAt,
+      // B5: whether automated messages to the person are paused or stopped.
+      automation: automationView(contact),
+      humanRequestedAt: contact.humanRequestedAt,
     },
     tags: tags.map(({ tag, createdAt }) => ({ tag, createdAt })),
     offers,
@@ -242,7 +286,7 @@ async function contactHistory(id: string) {
  * ?id= is one contact with their history, ?view=tags the workspace's tags
  * with counts (the campaign editor suggests them), anything else the list:
  * q (a handle or an IGSID), tag, instagramAccountId ("all" for every
- * account), page and limit (at most 50).
+ * account), automation (paused, stopped), page and limit (at most 50).
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
@@ -256,6 +300,127 @@ export async function GET(request: NextRequest) {
     return respond({ tagCounts: await tagCounts(workspaceId) });
   }
   return listContacts(params, workspaceId);
+}
+
+const patchSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("resume") }).strict(),
+  z
+    .object({
+      action: z.literal("pause"),
+      hours: z.number().int().min(1).max(HANDOFF_PAUSE_HOURS_LIMIT).nullable(),
+    })
+    .strict(),
+  z.object({ action: z.literal("lift-stop") }).strict(),
+  z.object({ action: z.literal("stop") }).strict(),
+]);
+
+/**
+ * B5: owners and admins change whether automated messages go to a person.
+ * PATCH ?id= with
+ * - { action: "resume" }: end a pause ("Automatik fortsetzen");
+ * - { action: "pause", hours: 1..720 | null }: pause for that long or until
+ *   resumed (OWNER_PAUSED; a longer pause that runs stays as it is);
+ * - { action: "lift-stop" }: the person wants messages again ("Abmeldung
+ *   aufheben"): the stop, its opt-out record and the stop tag go;
+ * - { action: "stop" }: the person asked in their own words not to get
+ *   messages any more ("Als abgemeldet markieren"): stopped now, with the
+ *   opt-out record and the stop tag, and their open offers, follow-ups and
+ *   read fallbacks are stopped.
+ * Answers { automation } as the contact now stands. One INFO event each,
+ * without the address of whoever changed it.
+ */
+export async function PATCH(request: NextRequest) {
+  const context = await getCurrentWorkspaceContext();
+  if (!context) return fail(401, "Unauthorized");
+  if (!canManageWorkspace(context.role)) {
+    return fail(403, "Only owners and admins can change this");
+  }
+  const { workspaceId } = context;
+
+  const id = request.nextUrl.searchParams.get("id");
+  if (!id) return fail(400, "Missing contact ID");
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return fail(400, "Invalid JSON");
+  }
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) return fail(400, "Invalid action");
+
+  const contact = await prisma.contact.findFirst({
+    where: { id, workspaceId },
+    select: {
+      id: true,
+      igsid: true,
+      instagramAccountId: true,
+      instagramAccount: { select: { instagramId: true } },
+    },
+  });
+  if (!contact) return fail(404, "Contact not found");
+
+  const now = Date.now();
+  const controls = workspaceControls(context.workspace?.conversationControls);
+  const person = {
+    contactId: contact.id,
+    workspaceId,
+    businessInstagramId: contact.instagramAccount.instagramId,
+    igsid: contact.igsid,
+  };
+  const event = (kind: string, message: string, details = {}) =>
+    logConversationEvent({
+      workspaceId,
+      kind,
+      message,
+      userId: contact.igsid,
+      contactId: contact.id,
+      source: "web",
+      details,
+    });
+
+  switch (parsed.data.action) {
+    case "resume":
+      await resumeContact(contact.id);
+      await event("automation-resumed", "Automated messages to this person resumed by the owner");
+      break;
+    case "pause": {
+      const pause = await pauseContact({
+        contactId: contact.id,
+        until: pauseEnd(now, parsed.data.hours),
+        reason: "OWNER_PAUSED",
+        now,
+      });
+      await event(
+        "automation-paused-by-owner",
+        `Automated messages to this person paused by the owner${pause ? ` until ${eventTime(pause.until)}` : ""}`
+      );
+      break;
+    }
+    case "lift-stop":
+      await liftStop({ ...person, tag: controls.stop.tag });
+      await event("stop-lifted", "Opt-out lifted by the owner: automated messages to this person run again");
+      break;
+    case "stop": {
+      await stopContact({ ...person, at: new Date(now), tag: controls.stop.tag });
+      const cleaned = await cleanUpAfterStop({
+        contactId: contact.id,
+        accountRowId: contact.instagramAccountId,
+        instagramId: contact.instagramAccount.instagramId,
+        igsid: contact.igsid,
+      });
+      await event("opt-out-by-owner", "Marked as opted out by the owner: no automated messages to this person any more", {
+        offersStopped: cleaned.offers,
+      });
+      break;
+    }
+  }
+
+  const state = await prisma.contact.findUnique({
+    where: { id: contact.id },
+    select: CONTACT_STATE_SELECT,
+  });
+  return respond({ automation: automationView(state, now) });
 }
 
 /**
@@ -281,6 +446,10 @@ export async function GET(request: NextRequest) {
  * of this account that name the IGSID are emptied, the rows (status, error,
  * time) stay. Meta stores button taps and read receipts without a
  * workspace, so those count when they name the account.
+ *
+ * B5: an opt-out record of the person (ConversationOptOut, a keyed hash, no
+ * IGSID) stays, so someone who asked for no more messages stays opted out
+ * if they comment again (plan question Q9).
  */
 export async function DELETE(request: NextRequest) {
   const context = await getCurrentWorkspaceContext();

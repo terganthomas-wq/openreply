@@ -8,12 +8,19 @@
  * timeline of their comments, button taps and DMs, the offers' stages, their
  * tags and their campaign link clicks, newest first. Owners and admins delete
  * the contact here on request (GDPR).
+ *
+ * B5: whether automated messages go to the person, with the owner's buttons
+ * (resume, pause, lift the opt-out, mark as opted out).
  */
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import StatusBadge from "@/components/status-badge";
+import {
+  ContactAutomationCard,
+  type AutomationView,
+} from "@/components/contact-automation";
 import {
   HISTORY_CLICK_LIMIT,
   HISTORY_MESSAGE_LIMIT,
@@ -49,6 +56,9 @@ interface ContactHistory {
     lastInteractionAt: string | null;
     createdAt: string;
     updatedAt: string;
+    /** B5: paused or stopped; null while automated messages run. */
+    automation?: AutomationView | null;
+    humanRequestedAt?: string | null;
   };
   tags: { tag: string; createdAt: string }[];
   offers: ContactOfferRow[];
@@ -290,8 +300,21 @@ function ContactDetail({ contactId }: { contactId: string }) {
                 : "—"}
             </dd>
           </div>
+          {contact.humanRequestedAt && (
+            <div className="min-w-0">
+              <dt className="text-xs text-muted">{t("Asked for a person")}</dt>
+              <dd className="text-foreground">{formatTime(contact.humanRequestedAt)}</dd>
+            </div>
+          )}
         </dl>
       </section>
+
+      {/* B5: automated messages to this person */}
+      <ContactAutomationCard
+        contactId={contact.id}
+        view={contact.automation ?? null}
+        canManage={canManage}
+      />
 
       {/* Tags, each linking to everyone who has it */}
       <section className="panel rounded p-4 sm:p-6">

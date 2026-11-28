@@ -39,6 +39,7 @@ vi.mock("@/lib/queue/client", () => ({
   POSTBACK_JOB_NAME: "process-postback",
   MESSAGE_JOB_NAME: "process-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
+  STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   LOST_TAP_SEARCH_JOB_NAME: "process-lost-taps",
 }));
 
@@ -346,6 +347,63 @@ describe("DMs without text", () => {
   });
 });
 
+// B5: a stop, start or hand-off word counts wherever the person writes it,
+// also while another app receives the conversation (standby).
+describe("a DM in standby", () => {
+  it("queues its own job under the message job's id, which only reads a control word", async () => {
+    await processInstagramWebhook({
+      payload: {
+        object: "instagram",
+        entry: [
+          {
+            id: ACCOUNT,
+            time: 1,
+            standby: [
+              { sender: { id: READER }, recipient: { id: ACCOUNT }, message: { mid: "mid:standby", text: "Stopp" } },
+            ],
+          },
+        ],
+      } as Payload,
+      provider: "META",
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(queueAdd).toHaveBeenCalledWith(
+      "process-standby-message",
+      {
+        instagramAccountId: ACCOUNT,
+        accountConnectionId: "account_row_1",
+        messageId: "mid:standby",
+        messageText: "Stopp",
+        senderId: READER,
+      },
+      { jobId: `message_${ACCOUNT}_${Buffer.from("mid:standby").toString("base64url")}` }
+    );
+    // An older worker ignores this name; a message job's DM it would answer.
+    expect(queueAdd.mock.calls.map(([name]) => name)).not.toContain("process-message");
+  });
+
+  it("queues nothing for a standby event that is no DM with text", async () => {
+    await processInstagramWebhook({
+      payload: {
+        object: "instagram",
+        entry: [
+          {
+            id: ACCOUNT,
+            time: 1,
+            standby: [
+              { sender: { id: READER }, recipient: { id: ACCOUNT }, message: { mid: "mid_photo", attachments: [{ type: "image" }] } },
+            ],
+          },
+        ],
+      } as Payload,
+      provider: "META",
+    });
+
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+});
+
 describe("inbound messaging events and the messaging silence", () => {
   const SILENT_SINCE = new Date("2026-11-25T13:15:16.000Z");
   const ARRIVED = new Date("2026-11-26T10:30:57.000Z");
@@ -512,7 +570,7 @@ describe("an unsent DM", () => {
     vi.unstubAllEnvs();
   });
 
-  it("sets the marker for 7 days and removes the 14 jobs that could still answer it, in any state", async () => {
+  it("sets the marker for 7 days and removes the 17 jobs that could still answer it, in any state", async () => {
     queueGetJob.mockImplementation(async (id: string) => ({
       id,
       data: { instagramAccountId: ACCOUNT, messageId: MID, messageText: "LINK bitte", senderId: READER },
@@ -523,13 +581,14 @@ describe("an unsent DM", () => {
 
     expect(redis().commands).toContain(`SET ${unsentMarkerKey(MID)} 1 PX ${7 * DAY} NX`);
     expect(redis().pttl(unsentMarkerKey(MID))).toBe(7 * DAY);
-    const all = [ids.base, ...ids.copies, ids.replyWord];
-    expect(all).toHaveLength(14);
+    // Its own, 12 copies for an account pause, 3 held for the person's pause (B5), a reply word's.
+    const all = [ids.base, ...ids.copies, ...ids.held, ids.replyWord];
+    expect(all).toHaveLength(17);
     expect(queueGetJob.mock.calls.map(([id]) => id)).toEqual(all);
     expect(queueRemove.mock.calls.map(([id]) => id)).toEqual(all);
     // The copies no longer count as waiting for the account's pause.
     expect(redis().commands).toContain(`ZREM meta:paused-jobs:${ACCOUNT} ${ids.copies.join(" ")}`);
-    expect(unsentEvents()[0][0].data.payload).toMatchObject({ jobs: 14, activeJobScrubbed: false });
+    expect(unsentEvents()[0][0].data.payload).toMatchObject({ jobs: 17, activeJobScrubbed: false });
     // An unsent DM queues nothing and asks Meta nothing.
     expect(queueAdd).not.toHaveBeenCalled();
   });

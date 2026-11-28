@@ -43,6 +43,9 @@ const {
     postbackDelivery: { create: vi.fn(), delete: vi.fn() },
     operationalEvent: { create: vi.fn() },
     zernioConnection: { findUnique: vi.fn() },
+    // B5: opt-outs that outlive the account row.
+    conversationOptOut: { findUnique: vi.fn() },
+    workspace: { findUnique: vi.fn() },
   },
   mockSendDirectMessage: vi.fn(),
   mockSendDirectMessageWithButton: vi.fn(),
@@ -205,6 +208,12 @@ const CONTACT = {
   lastInteractionAt: new Date(TAP_TIME) as Date | null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
+  // B5: no pause, no stop.
+  automationPausedUntil: null as Date | null,
+  automationPauseReason: null as string | null,
+  humanRequestedAt: null as Date | null,
+  handoffMailSentAt: null as Date | null,
+  automationStoppedAt: null as Date | null,
   instagramAccount: ACCOUNT,
 };
 
@@ -369,6 +378,9 @@ beforeEach(() => {
   mockPrisma.contact.updateMany.mockReset().mockResolvedValue({ count: 1 });
   mockPrisma.contact.findFirst.mockReset().mockResolvedValue(null);
   mockPrisma.contactTag.createMany.mockReset().mockResolvedValue({ count: 1 });
+  // B5: nobody opted out before a reconnect.
+  mockPrisma.conversationOptOut.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.workspace.findUnique.mockReset().mockResolvedValue(null);
   mockPrisma.contactOffer.findUnique.mockReset().mockResolvedValue(null);
   mockPrisma.contactOffer.findFirst.mockReset().mockResolvedValue(null);
   mockPrisma.contactOffer.findMany.mockReset().mockResolvedValue([]);
@@ -914,7 +926,15 @@ describe("late start", () => {
         // after the tap, give or take a minute of the database's clock.
         createdAt: { lte: new Date(TAP_TIME + 2000 + 60_000) },
       },
-      select: { id: true, username: true, lastInteractionAt: true },
+      // With the person's B5 state, which the start checks next.
+      select: {
+        id: true,
+        username: true,
+        lastInteractionAt: true,
+        automationPausedUntil: true,
+        automationPauseReason: true,
+        automationStoppedAt: true,
+      },
     });
     expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
   });
@@ -3114,6 +3134,278 @@ describe("Meta request limits: offer messages wait for the account's pause", () 
       await processOfferTap(tapJob({ mid: "mid_later" }));
 
       expect(pauseCopies()).toHaveLength(1);
+    });
+  });
+});
+
+// B5 (Meta submission plan, part B, plan S7 amendment A): a pause delays, a
+// stop ends. The offer's start, its messages and its reminder are the app's
+// own: they wait for any pause while the window allows and are skipped
+// otherwise, the start without a row, so the offer stays available. The
+// confirmations, the card and the sign-up confirmation answer the person's
+// tap: they go out during a pause after the owner's reply.
+describe("B5: a person's pause or stop", () => {
+  const stopped = { automationStoppedAt: new Date(NOW - HOUR) };
+  const paused = (until: number, reason = "HUMAN_REQUESTED") => ({
+    automationPausedUntil: new Date(until),
+    automationPauseReason: reason,
+  });
+
+  function heldCopies() {
+    return mockQueueAdd.mock.calls.filter(([, , opts]) => String(opts?.jobId).includes("_held_"));
+  }
+
+  function sends() {
+    return (
+      mockSendDirectMessage.mock.calls.length +
+      mockSendDirectMessageWithButton.mock.calls.length +
+      mockSendDirectMessageWithLinkButton.mock.calls.length +
+      mockSendDirectMessageWithCard.mock.calls.length
+    );
+  }
+
+  function eventMessages() {
+    return mockPrisma.operationalEvent.create.mock.calls.map(
+      ([args]) => (args as { data: { message: string } }).data.message
+    );
+  }
+
+  const startDigest = createHash("sha256").update("auto_789:tap:mid_tap_1").digest("hex");
+
+  describe("the start", () => {
+    it("writes no row for a stopped person and says why", async () => {
+      mockPrisma.contact.upsert.mockResolvedValue({
+        id: "contact_1",
+        username: "commenter_user",
+        lastInteractionAt: new Date(TAP_TIME),
+        ...stopped,
+      });
+
+      await processOffer(startJob());
+
+      expect(mockPrisma.contactOffer.create).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+      expect(eventMessages()).toContain("Offer skipped: the person opted out of automated messages");
+    });
+
+    it("writes no row for someone who opted out before a reconnect", async () => {
+      mockPrisma.contact.upsert.mockResolvedValue({
+        id: "contact_1",
+        username: "commenter_user",
+        lastInteractionAt: new Date(TAP_TIME),
+      });
+      mockPrisma.conversationOptOut.findUnique.mockResolvedValue({ stoppedAt: new Date(NOW - 9 * HOUR) });
+
+      await processOffer(startJob());
+
+      expect(mockPrisma.contactOffer.create).not.toHaveBeenCalled();
+    });
+
+    describe("late, 22 hours after the tap", () => {
+      const FIRE_TIME = Date.parse("2026-11-21T10:00:00.000Z");
+      const lateJob = (data: Partial<ProcessOfferJob> = {}, timestamp = TAP_TIME + 2000) =>
+        offerJob(
+          {
+            phase: "start",
+            automationId: "auto_789",
+            userId: "commenter_999",
+            interactionAt: TAP_TIME,
+            startKey: "auto_789:tap:mid_tap_1",
+            lateStart: true,
+            ...data,
+          },
+          { timestamp }
+        );
+      const storedContact = (state: Record<string, unknown> = {}) => ({
+        id: "contact_1",
+        username: "commenter_user",
+        lastInteractionAt: new Date(TAP_TIME),
+        ...state,
+      });
+
+      beforeEach(() => {
+        vi.setSystemTime(FIRE_TIME);
+      });
+
+      it("during a pause that ends inside the window, runs after it", async () => {
+        mockPrisma.contact.findFirst.mockResolvedValue(
+          storedContact(paused(FIRE_TIME + HOUR, "OWNER_REPLIED"))
+        );
+
+        await processOffer(lateJob());
+
+        expect(mockPrisma.contactOffer.create).not.toHaveBeenCalled();
+        expect(sends()).toBe(0);
+        expect(heldCopies()).toEqual([
+          [
+            "process-offer",
+            expect.objectContaining({ phase: "start", lateStart: true, heldRequeue: 1, queuedAt: TAP_TIME + 2000 }),
+            {
+              jobId: `offerstart_auto_789_commenter_999_${startDigest}_held_1`,
+              delay: expect.any(Number),
+              removeOnComplete: true,
+            },
+          ],
+        ]);
+
+        // The copy runs once the pause is over: the row now, with the
+        // contact bound to the time the original start was queued.
+        const [, data, opts] = heldCopies()[0];
+        vi.setSystemTime(FIRE_TIME + opts.delay);
+        mockQueueAdd.mockClear();
+        mockPrisma.contact.findFirst.mockClear();
+        mockPrisma.contact.findFirst.mockResolvedValue(storedContact(paused(FIRE_TIME + HOUR, "OWNER_REPLIED")));
+        await processOffer(offerJob(data as Partial<ProcessOfferJob>, { timestamp: FIRE_TIME }));
+
+        expect(mockPrisma.contact.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({ createdAt: { lte: new Date(TAP_TIME + 2000 + 60_000) } }),
+          })
+        );
+        expect(mockPrisma.contactOffer.create).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.contactOffer.create.mock.calls[0][0].data).toMatchObject({ offerId: "offer_a", lateStart: true });
+      });
+
+      it("during a 72-hour pause, is skipped without a row, so the offer is offered at the next trigger", async () => {
+        mockPrisma.contact.findFirst.mockResolvedValue(storedContact(paused(FIRE_TIME + 72 * HOUR)));
+
+        await processOffer(lateJob());
+
+        expect(mockPrisma.contactOffer.create).not.toHaveBeenCalled();
+        expect(heldCopies()).toHaveLength(0);
+        expect(eventMessages()).toContain("Offer skipped: messaging window closed");
+
+        // The next trigger, once the person may get messages again.
+        vi.setSystemTime(FIRE_TIME + 73 * HOUR);
+        mockPrisma.contact.upsert.mockResolvedValue({
+          id: "contact_1",
+          username: "commenter_user",
+          lastInteractionAt: new Date(FIRE_TIME + 73 * HOUR),
+        });
+        await processOffer(
+          offerJob({
+            phase: "start",
+            automationId: "auto_789",
+            userId: "commenter_999",
+            interactionAt: FIRE_TIME + 73 * HOUR,
+            startKey: "auto_789:tap:mid_tap_2",
+          })
+        );
+
+        expect(mockPrisma.contactOffer.create.mock.calls[0][0].data).toMatchObject({ offerId: "offer_a" });
+      });
+    });
+  });
+
+  describe("the offer messages", () => {
+    it("hold the pitch during a pause after the owner's reply, then send it from the copy", async () => {
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({}, {}, paused(NOW + 2 * HOUR, "OWNER_REPLIED"))
+      );
+
+      await processOffer(offerJob({ phase: "offer", contactOfferId: "co1", step: 0 }));
+
+      expect(sends()).toBe(0);
+      expect(heldCopies()).toEqual([
+        [
+          "process-offer",
+          expect.objectContaining({ phase: "offer", step: 0, heldRequeue: 1 }),
+          expect.objectContaining({ jobId: "offer_co1_offer_0_held_1", removeOnComplete: true }),
+        ],
+      ]);
+      expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+
+      const [, data, opts] = heldCopies()[0];
+      vi.setSystemTime(NOW + opts.delay);
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(contactOffer({}, {}, paused(NOW + 2 * HOUR, "OWNER_REPLIED")));
+      await processOffer(offerJob(data as Partial<ProcessOfferJob>, { id: opts.jobId }));
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendDirectMessage.mock.calls[0][3]).toContain("Ich hab übrigens noch einen Guide");
+    });
+
+    it("answer the offer's button during a pause after the owner's reply (plan S7 amendment A)", async () => {
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({ interestedAt: new Date(NOW - MINUTE) }, {}, paused(NOW + 6 * HOUR, "OWNER_REPLIED"))
+      );
+
+      await processOffer(offerJob({ phase: "confirm", contactOfferId: "co1", step: 0 }));
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(heldCopies()).toHaveLength(0);
+    });
+
+    it("stop the offer with CONTACT_PAUSED when a hand-off pause outlasts the window", async () => {
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({ interestedAt: new Date(NOW - MINUTE) }, {}, paused(NOW + 72 * HOUR))
+      );
+
+      await processOffer(offerJob({ phase: "confirm", contactOfferId: "co1", step: 0 }));
+
+      expect(sends()).toBe(0);
+      expect(mockPrisma.contactOffer.updateMany).toHaveBeenCalledWith(stopWrite("CONTACT_PAUSED"));
+      expect(mockPrisma.operationalEvent.create).toHaveBeenCalledWith(
+        event("INFO", "Offer stopped: automation paused for this person", { reason: "CONTACT_PAUSED" })
+      );
+    });
+
+    it("stop a stopped person's offer with CONTACT_STOPPED, and only report it once the link went out", async () => {
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({ interestedAt: new Date(NOW - MINUTE) }, {}, stopped)
+      );
+
+      await processOffer(offerJob({ phase: "card", contactOfferId: "co1" }));
+
+      expect(sends()).toBe(0);
+      expect(mockPrisma.contactOffer.updateMany).toHaveBeenCalledWith(stopWrite("CONTACT_STOPPED"));
+
+      mockPrisma.contactOffer.updateMany.mockClear();
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({ interestedAt: new Date(NOW - MINUTE), sentAt: new Date(NOW - MINUTE) }, {}, stopped)
+      );
+      await processOffer(offerJob({ phase: "card", contactOfferId: "co1" }));
+
+      expect(sends()).toBe(0);
+      expect(mockPrisma.contactOffer.updateMany).not.toHaveBeenCalled();
+      expect(eventMessages()).toContain("Offer message not sent: the person opted out");
+    });
+
+    it("report the sign-up confirmation skipped for a stopped person, without stopping the offer", async () => {
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({ signedUpAt: new Date(NOW - MINUTE), sentAt: new Date(NOW - HOUR) }, { signupMessage: "Danke!" }, stopped)
+      );
+
+      await processOffer(offerJob({ phase: "signup", contactOfferId: "co1" }));
+
+      expect(sends()).toBe(0);
+      expect(mockPrisma.contactOffer.updateMany).not.toHaveBeenCalled();
+      expect(eventMessages()).toContain("Sign-up confirmation not sent: the person opted out");
+    });
+
+    it("send nothing after a tap on the offer's button by a stopped person", async () => {
+      mockPrisma.contactOffer.findUnique.mockResolvedValue(contactOffer({}, {}, stopped));
+
+      await processOfferTap(tapJob());
+      expect(sends()).toBe(0);
+
+      // The confirmation it queued stops for the stop.
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(
+        contactOffer({ interestedAt: new Date(NOW) }, {}, stopped)
+      );
+      await processOffer(offerJob({ phase: "confirm", contactOfferId: "co1", step: 0 }));
+
+      expect(sends()).toBe(0);
+      expect(mockPrisma.contactOffer.updateMany).toHaveBeenCalledWith(stopWrite("CONTACT_STOPPED"));
+    });
+
+    it("stop the reminder of someone who opted out before a reconnect", async () => {
+      mockPrisma.contactOffer.findFirst.mockResolvedValue(contactOffer({ pitchSentAt: new Date(NOW - HOUR) }));
+      mockPrisma.conversationOptOut.findUnique.mockResolvedValue({ stoppedAt: new Date(NOW - 9 * HOUR) });
+
+      await processOffer(offerJob({ phase: "reminder", contactOfferId: "co1" }));
+
+      expect(sends()).toBe(0);
+      expect(mockPrisma.contactOffer.updateMany).toHaveBeenCalledWith(stopWrite("CONTACT_STOPPED"));
     });
   });
 });

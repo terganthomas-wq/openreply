@@ -7,6 +7,7 @@ import { InstagramConnectNotice } from "@/components/instagram-connect-notice";
 import InstagramConnectionSection, {
   type ConnectionAccount,
 } from "@/components/instagram-connection-section";
+import ConversationControlsSettings from "@/components/conversation-controls-settings";
 
 interface SettingsData {
   workspace: {
@@ -144,6 +145,9 @@ export default function SettingsPage() {
       <Suspense fallback={null}>
         <InstagramConnectionSection accounts={accounts} canManage={canManageMembers} />
       </Suspense>
+
+      {/* B5: the path to a person, the stop word and a reply by hand. */}
+      <ConversationControlsSettings />
 
       <section className="panel rounded p-4 sm:p-6">
         <h2 className="text-base font-semibold mb-6">{t("Team")}</h2>

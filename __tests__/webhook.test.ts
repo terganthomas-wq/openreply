@@ -11,6 +11,7 @@ import {
   parseMessageEvents,
   parseMessageSenderEvents,
   parseReadEvents,
+  parseStandbyMessageEvents,
   inboundMessagingAccountIds,
   inboundMessagingKind,
 } from "../lib/meta/webhook";
@@ -468,6 +469,52 @@ describe("parseMessageEvents", () => {
         ],
       })
     ).toHaveLength(0);
+  });
+});
+
+// B5: a DM in standby, while another app receives the conversation. Only
+// its control word counts (a job of its own).
+describe("parseStandbyMessageEvents", () => {
+  const fromPerson = (message: Record<string, unknown>, sender = "user_999") => ({
+    sender: { id: sender },
+    recipient: { id: "ig_456" },
+    message,
+  });
+  const payload = (standby: unknown[], messaging: unknown[] = []) =>
+    ({
+      object: "instagram",
+      entry: [{ id: "ig_456", time: 1234567890, messaging, standby }],
+    }) as Parameters<typeof parseStandbyMessageEvents>[0];
+
+  it("reports the DMs with text in standby, and only those", () => {
+    const events = parseStandbyMessageEvents(
+      payload(
+        [
+          fromPerson({ mid: "mid_stop", text: " Stopp " }),
+          fromPerson({ mid: "mid_echo", text: "Hallo", is_echo: true }, "ig_456"),
+          fromPerson({ mid: "mid_photo", attachments: [{ type: "image" }] }),
+          fromPerson({ mid: "mid_deleted", is_deleted: true }),
+          fromPerson({ mid: "mid_redacted", redacted: true }),
+          fromPerson({ mid: "mid_own", text: "own" }, "ig_456"),
+        ],
+        [fromPerson({ mid: "mid_messaging", text: "Stopp" })]
+      )
+    );
+
+    expect(events).toEqual([
+      { instagramAccountId: "ig_456", messageId: "mid_stop", messageText: "Stopp", senderId: "user_999" },
+    ]);
+  });
+
+  it("leaves standby out of parseMessageEvents, which answers DMs", () => {
+    expect(parseMessageEvents(payload([fromPerson({ mid: "mid_stop", text: "Stopp" })]))).toEqual([]);
+  });
+
+  it("reports nothing for a payload without standby, or of another object", () => {
+    expect(parseStandbyMessageEvents(payload([]))).toEqual([]);
+    expect(
+      parseStandbyMessageEvents({ object: "page", entry: [] } as Parameters<typeof parseStandbyMessageEvents>[0])
+    ).toEqual([]);
   });
 });
 

@@ -44,6 +44,7 @@ import { prisma } from "@/lib/db/client";
 import { parseUnsentMessages } from "@/lib/meta/webhook";
 import { forgetWaitingJobs, MAX_PAUSE_REQUEUES } from "@/lib/queue/account-pause";
 import { getDMQueue, getRedisConnection, type ProcessMessageJob } from "@/lib/queue/client";
+import { MAX_CONTACT_HOLDS } from "./automation-block";
 
 /** How long the marker keeps a late original from being stored or answered. */
 export const UNSENT_MARKER_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -115,16 +116,19 @@ export function messageJobId(instagramAccountId: string, mid: string): string {
 /**
  * Every job that may still answer the DM `mid`: its own, its copies for an
  * account pause (holdMessageForPause in lib/queue/dm-worker.ts; at most
- * MAX_PAUSE_REQUEUES) and a reply-word job (B7).
+ * MAX_PAUSE_REQUEUES), its copies for the person's pause (B5,
+ * `<base>_held_<n>`) and a reply-word job (B7). A DM in `standby` has a job
+ * of the same id (B5).
  */
 export function unsentJobIds(
   instagramAccountId: string,
   mid: string
-): { base: string; copies: string[]; replyWord: string } {
+): { base: string; copies: string[]; held: string[]; replyWord: string } {
   const base = messageJobId(instagramAccountId, mid);
   return {
     base,
     copies: Array.from({ length: MAX_PAUSE_REQUEUES }, (_, i) => `${base}_pause_${i + 1}`),
+    held: Array.from({ length: MAX_CONTACT_HOLDS }, (_, i) => `${base}_held_${i + 1}`),
     replyWord: `replyword_${instagramAccountId}_${Buffer.from(mid).toString("base64url")}`,
   };
 }
@@ -302,9 +306,9 @@ async function removeUnsentJobs(
   mid: string
 ): Promise<{ removed: number; activeScrubbed: boolean }> {
   const queue = getDMQueue();
-  const { base, copies, replyWord } = unsentJobIds(instagramId, mid);
+  const { base, copies, held, replyWord } = unsentJobIds(instagramId, mid);
   const jobs = await withRedisTimeout(
-    Promise.all([base, ...copies, replyWord].map((id) => queue.getJob(id)))
+    Promise.all([base, ...copies, ...held, replyWord].map((id) => queue.getJob(id)))
   );
   let removed = 0;
   let activeScrubbed = false;

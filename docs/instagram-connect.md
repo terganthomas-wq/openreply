@@ -279,8 +279,12 @@ owners and admins only (401 without a session, 403 for a member):
   disconnected: <n> campaigns and <m> contacts deleted" (payload `userId`).
 
 Settings asks first, still with `window.confirm`, and says truthfully what
-goes, with the counts (`disconnectConfirmText`), and that "Connect
-Instagram" repairs a connection while keeping everything. A refused
+goes, with the counts (`disconnectConfirmText`), that "Connect Instagram"
+repairs a connection while keeping everything, and that opt-outs stay
+respected after a reconnect: a stop word's opt-out record
+(`ConversationOptOut`, docs/human-handoff.md) belongs to the workspace and
+the account's Instagram business id, not to the account row, so it survives
+the delete. A refused
 disconnect shows "The account could not be disconnected. Reload the page and
 try again." instead of reloading. Members see no "Disconnect".
 

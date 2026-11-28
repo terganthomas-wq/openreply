@@ -29,3 +29,10 @@ export function positiveIntParam(raw: string | null, fallback: number): number {
   const value = Number.parseInt(raw ?? "", 10);
   return Number.isFinite(value) && value >= 1 ? value : fallback;
 }
+
+/** B5: the list's state filter (?automation=): paused, stopped, or "" for everyone. */
+export type AutomationFilter = "" | "paused" | "stopped";
+
+export function automationFilterOf(value: string | null | undefined): AutomationFilter {
+  return value === "paused" || value === "stopped" ? value : "";
+}

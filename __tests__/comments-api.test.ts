@@ -15,6 +15,11 @@ const { mockPrisma, mockContext, mockQueueAdd, redis } = vi.hoisted(() => ({
     automation: { findFirst: vi.fn(), findMany: vi.fn() },
     dmLog: { findMany: vi.fn() },
     instagramAccount: { findFirst: vi.fn() },
+    // B5: the authors' state and opt-out records.
+    contact: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    conversationOptOut: { findMany: vi.fn(), findUnique: vi.fn() },
+    workspace: { findUnique: vi.fn() },
+    contactTag: { createMany: vi.fn() },
   },
   mockContext: vi.fn(),
   mockQueueAdd: vi.fn(),
@@ -45,6 +50,7 @@ import {
   MANUAL_SEND_RATE_LIMIT,
   MANUAL_SEND_SPACING_MS,
 } from "../lib/comments/manual";
+import { hashRecipientId } from "../lib/tracking/server";
 import { FakeRedis } from "./helpers/fake-redis";
 
 const NOW = new Date("2026-11-25T18:00:00.000Z").getTime();
@@ -267,6 +273,14 @@ beforeEach(() => {
   mockPrisma.automation.findMany.mockReset().mockResolvedValue(CAMPAIGNS);
   mockPrisma.automation.findFirst.mockReset();
   mockPrisma.dmLog.findMany.mockReset().mockResolvedValue([]);
+  // B5: nobody opted out or paused.
+  mockPrisma.contact.findMany.mockReset().mockResolvedValue([]);
+  mockPrisma.contact.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.contact.updateMany.mockReset().mockResolvedValue({ count: 1 });
+  mockPrisma.conversationOptOut.findMany.mockReset().mockResolvedValue([]);
+  mockPrisma.conversationOptOut.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.workspace.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.contactTag.createMany.mockReset().mockResolvedValue({ count: 1 });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -897,5 +911,115 @@ describe("POST /api/instagram/comments/send", () => {
     expect(late.status).toBe(409);
     expect((await json(late)).reason).toBe("too_old");
     expect(mockQueueAdd).toHaveBeenCalledTimes(3);
+  });
+});
+
+// B5 (Meta submission plan, part B): an author who opted out, or whose
+// pause they asked for or the owner set, gets no manual send (409), and the
+// page shows why; a pause after the owner's own reply lets it through.
+describe("people who opted out or are paused", () => {
+  const CAMPAIGN = { id: "c_post", dmMessage: "Hier ist dein Guide", instagramAccount: ACCOUNT };
+  const send = () => postRequest({ commentId: "c1", automationId: "c_post", publicReply: false });
+  const state = (fields: Record<string, unknown>) => ({
+    id: "contact_c1",
+    workspaceId: WORKSPACE,
+    automationPausedUntil: null,
+    automationPauseReason: null,
+    automationStoppedAt: null,
+    ...fields,
+  });
+
+  beforeEach(() => {
+    mockPrisma.automation.findFirst.mockResolvedValue(CAMPAIGN);
+    commentById.c1 = {
+      id: "c1",
+      text: "kallt bitte",
+      timestamp: iso(NOW - 2 * HOUR),
+      from: { id: "person_c1", username: "reader_c1" },
+      media: { id: "media_1" },
+    };
+  });
+
+  it("refuses a send to an author who opted out, and names the contact", async () => {
+    mockPrisma.contact.findUnique.mockResolvedValue(state({ automationStoppedAt: new Date(NOW - HOUR) }));
+
+    const response = await send();
+
+    expect(response.status).toBe(409);
+    expect(await json(response)).toMatchObject({ reason: "contact_stopped", contactId: "contact_c1" });
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+    expect(mockPrisma.contact.findUnique).toHaveBeenCalledWith({
+      where: { instagramAccountId_igsid: { instagramAccountId: "account_1", igsid: "person_c1" } },
+      select: {
+        id: true,
+        workspaceId: true,
+        automationPausedUntil: true,
+        automationPauseReason: true,
+        automationStoppedAt: true,
+      },
+    });
+  });
+
+  it("refuses a send to someone with an opt-out record from before a reconnect", async () => {
+    mockPrisma.conversationOptOut.findUnique.mockResolvedValue({ stoppedAt: new Date(NOW - 9 * DAY) });
+
+    const response = await send();
+
+    expect(response.status).toBe(409);
+    expect((await json(response)).reason).toBe("contact_stopped");
+  });
+
+  it("refuses a send during a hand-off pause and says until when", async () => {
+    const until = new Date(NOW + 70 * HOUR);
+    mockPrisma.contact.findUnique.mockResolvedValue(
+      state({ automationPausedUntil: until, automationPauseReason: "HUMAN_REQUESTED" })
+    );
+
+    const response = await send();
+
+    expect(response.status).toBe(409);
+    expect(await json(response)).toMatchObject({ reason: "contact_paused", pausedUntil: until.toISOString() });
+  });
+
+  it("sends during a pause after the owner's reply (plan S7 amendment A)", async () => {
+    mockPrisma.contact.findUnique.mockResolvedValue(
+      state({ automationPausedUntil: new Date(NOW + 5 * HOUR), automationPauseReason: "OWNER_REPLIED" })
+    );
+
+    expect((await send()).status).toBe(202);
+  });
+
+  it("marks the rows of such authors on the page, from the database only", async () => {
+    mockPrisma.contact.findMany.mockResolvedValue([
+      { ...state({ automationStoppedAt: new Date(NOW - HOUR) }), id: "contact_c1", igsid: "person_c1" },
+      {
+        ...state({ automationPausedUntil: new Date(NOW + 5 * HOUR), automationPauseReason: "OWNER_REPLIED" }),
+        id: "contact_c3",
+        igsid: "person_c3",
+      },
+    ]);
+    mockPrisma.conversationOptOut.findMany.mockResolvedValue([
+      { recipientHash: hashRecipientId("person_c2"), stoppedAt: new Date(NOW - 9 * DAY) },
+    ]);
+
+    const { data } = await json(await getRequest());
+    const byId = Object.fromEntries(
+      data.comments.map((row: { id: string; contactBlock: unknown; contactId: unknown }) => [
+        row.id,
+        { contactBlock: row.contactBlock, contactId: row.contactId },
+      ])
+    );
+
+    expect(byId.c1).toEqual({
+      contactBlock: { kind: "stopped", since: new Date(NOW - HOUR).toISOString() },
+      contactId: "contact_c1",
+    });
+    expect(byId.c2).toEqual({
+      contactBlock: { kind: "stopped", since: new Date(NOW - 9 * DAY).toISOString() },
+      contactId: null,
+    });
+    // A pause after the owner's own reply keeps no send back.
+    expect(byId.c3).toEqual({ contactBlock: null, contactId: "contact_c3" });
+    expect(byId.c4).toEqual({ contactBlock: null, contactId: null });
   });
 });

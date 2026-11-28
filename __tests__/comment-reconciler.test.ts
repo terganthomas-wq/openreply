@@ -14,6 +14,9 @@ const { mockPrisma, queueAdd, readComments, readMedia, redis } = vi.hoisted(() =
     dmLog: { findMany: vi.fn() },
     operationalEvent: { create: vi.fn() },
     instagramAccount: { findUnique: vi.fn() },
+    // B5: the people whose comments get no answer now.
+    contact: { findMany: vi.fn() },
+    conversationOptOut: { findMany: vi.fn() },
   },
   queueAdd: vi.fn(),
   readComments: vi.fn(),
@@ -44,11 +47,15 @@ import {
   commentPollMediaLimit,
   reconcileComments,
 } from "../lib/polling/comment-reconciler";
+import { hashRecipientId } from "@/lib/tracking/server";
 import { FakeRedis } from "./helpers/fake-redis";
 
 beforeEach(() => {
   // An empty Redis: no account is paused.
   redis.current = new FakeRedis();
+  // B5: nobody opted out or paused.
+  mockPrisma.contact.findMany.mockReset().mockResolvedValue([]);
+  mockPrisma.conversationOptOut.findMany.mockReset().mockResolvedValue([]);
 });
 
 const POST = "18023946917554990";
@@ -821,5 +828,100 @@ describe("the sweep and the catch-up after a lost connection", () => {
     ]);
     await reconcileComments();
     expect(queueAdd).toHaveBeenCalledTimes(1);
+  });
+});
+
+// B5 (Meta submission plan, part B): a person who opted out, or whose pause
+// they asked for or the owner set, gets no answer now; the worker would end
+// the job anyway, so the sweep does not queue one every 30 minutes.
+describe("the sweep and people who opted out or are paused", () => {
+  const account = {
+    id: "connection",
+    instagramId: "owner",
+    username: "studio",
+    provider: "META",
+    accessToken: "test",
+    workspaceId: "workspace",
+  };
+  const campaign = (id: string) => ({
+    id,
+    name: id,
+    workspaceId: "workspace",
+    postId: POST,
+    matchAnyPost: false,
+    matchAnyWord: false,
+    keywords: ["AI"],
+    wholeWordMatch: true,
+    publicReplyEnabled: false,
+    instagramAccount: account,
+  });
+  const comment = (id: string, author: string) => ({
+    id,
+    text: "AI",
+    from: { id: author },
+    timestamp: new Date().toISOString(),
+  });
+
+  function enqueuedComments(): string[] {
+    return queueAdd.mock.calls.map(([, data]) => data.commentId).sort();
+  }
+
+  beforeEach(() => {
+    queueAdd.mockReset();
+    mockPrisma.operationalEvent.create.mockReset().mockResolvedValue({});
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    mockPrisma.dmLog.findMany.mockResolvedValue([]);
+    mockPrisma.automation.findMany.mockReset().mockResolvedValue([campaign("first"), campaign("second")]);
+    readComments.mockResolvedValue([
+      comment("c_stopped", "reader_stopped"),
+      comment("c_record", "reader_record"),
+      comment("c_free", "reader_free"),
+    ]);
+  });
+
+  it("queues no comment of a stopped or paused contact, nor of someone with an opt-out record", async () => {
+    mockPrisma.contact.findMany.mockResolvedValue([{ igsid: "reader_stopped" }]);
+    mockPrisma.conversationOptOut.findMany.mockResolvedValue([
+      { recipientHash: hashRecipientId("reader_record") },
+    ]);
+
+    await reconcileComments();
+
+    expect(enqueuedComments()).toEqual(["c_free", "c_free"]);
+  });
+
+  it("reads them once per account and sweep, the stops and the pauses a hand-off or the owner set", async () => {
+    await reconcileComments();
+
+    expect(mockPrisma.contact.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.conversationOptOut.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.contact.findMany).toHaveBeenCalledWith({
+      where: {
+        instagramAccountId: "connection",
+        OR: [
+          { automationStoppedAt: { not: null } },
+          {
+            automationPausedUntil: { gt: expect.any(Date) },
+            automationPauseReason: { in: ["HUMAN_REQUESTED", "OWNER_PAUSED"] },
+          },
+        ],
+      },
+      select: { igsid: true },
+    });
+    expect(mockPrisma.conversationOptOut.findMany).toHaveBeenCalledWith({
+      where: { workspaceId: "workspace", businessInstagramId: "owner" },
+      select: { recipientHash: true },
+    });
+    // A pause that ended, or one after the owner's reply, keeps nobody back.
+    expect(enqueuedComments()).toEqual(["c_free", "c_free", "c_record", "c_record", "c_stopped", "c_stopped"]);
+  });
+
+  it("keeps nobody back when the read fails: the worker checks before it sends", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockPrisma.contact.findMany.mockRejectedValue(new Error("connection lost"));
+
+    await reconcileComments();
+
+    expect(enqueuedComments()).toHaveLength(6);
   });
 });

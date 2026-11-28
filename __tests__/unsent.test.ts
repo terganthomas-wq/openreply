@@ -221,7 +221,7 @@ describe("parseUnsentMessages", () => {
 });
 
 describe("the jobs that could still answer an unsent DM", () => {
-  it("are its own, its 12 copies for an account pause and a reply-word job, in BullMQ's alphabet", () => {
+  it("are its own, its 12 copies for an account pause, 3 held for the person's pause and a reply-word job, in BullMQ's alphabet", () => {
     const mid = "mid:with/odd+chars==";
     const encoded = Buffer.from(mid).toString("base64url");
 
@@ -233,7 +233,9 @@ describe("the jobs that could still answer an unsent DM", () => {
       Array.from({ length: 12 }, (_, i) => `message_${ACCOUNT}_${encoded}_pause_${i + 1}`)
     );
     expect(ids.replyWord).toBe(`replyword_${ACCOUNT}_${encoded}`);
-    for (const id of [ids.base, ...ids.copies, ids.replyWord]) expect(id).not.toContain(":");
+    // B5: its copies held for the person's pause.
+    expect(ids.held).toEqual([1, 2, 3].map((n) => `message_${ACCOUNT}_${encoded}_held_${n}`));
+    for (const id of [ids.base, ...ids.copies, ...ids.held, ids.replyWord]) expect(id).not.toContain(":");
   });
 });
 

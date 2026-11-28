@@ -334,6 +334,8 @@ describe("the rules behind a row", () => {
       "provider",
       "connection_lost",
       "worker_outdated",
+      "contact_stopped",
+      "contact_paused",
       "paused",
       "already_sent",
       "attempts_used",
@@ -366,6 +368,54 @@ describe("the rules behind a row", () => {
     expect(blockText({ kind: "connection-lost" }, i18n)).toBe(
       "Die Verbindung zu Instagram ist unterbrochen. Verbinde zuerst neu."
     );
+    // B5: the author opted out or is paused.
+    expect(refusalText("contact_stopped", undefined, i18n)).toBe(
+      "Diese Person hat sich von automatischen Nachrichten abgemeldet"
+    );
+    expect(refusalText("contact_paused", new Date(NOW + 60 * MINUTE).toISOString(), i18n)).toMatch(
+      /^Automatische Nachrichten an diese Person sind pausiert bis /
+    );
+    expect(refusalText("contact_paused", "9999-12-31T00:00:00.000Z", i18n)).toBe("Pausiert, bis du fortsetzt");
+    expect(blockText({ kind: "contact-stopped" }, i18n)).toBe(
+      "Diese Person hat sich von automatischen Nachrichten abgemeldet"
+    );
+  });
+
+  // B5 (Meta submission plan, part B): after a lost connection, before the
+  // account's pause.
+  it("blocks a send for an author who opted out or is paused, after a lost connection and before the account's pause", () => {
+    const base = { campaignId: "c_guide", pausedUntil: null, sending: false, now: NOW };
+    const until = new Date(NOW + 60 * MINUTE).toISOString();
+    const stopped = row({ contactBlock: { kind: "stopped", since: new Date(NOW - MINUTE).toISOString() } });
+    const paused = row({ contactBlock: { kind: "paused", until } });
+
+    expect(sendBlock({ ...base, row: stopped })).toEqual({ kind: "contact-stopped" });
+    expect(sendBlock({ ...base, row: paused, pausedUntil: new Date(NOW + MINUTE).toISOString() })).toEqual({
+      kind: "contact-paused",
+      until,
+    });
+    expect(
+      sendBlock({ ...base, row: stopped, connectionLostAt: new Date(NOW - MINUTE).toISOString() })
+    ).toEqual({ kind: "connection-lost" });
+    // A pause that ended blocks nothing; nor does a row without a state.
+    expect(
+      sendBlock({ ...base, row: row({ contactBlock: { kind: "paused", until: new Date(NOW - 1).toISOString() } }) })
+    ).toBeNull();
+    expect(sendBlock({ ...base, row: row({ contactBlock: null }) })).toBeNull();
+  });
+
+  it("says on the card why an opted-out author gets no DM, with a link to the contact", () => {
+    const html = render({
+      row: row({
+        match: { id: "c_guide", name: "Guide" },
+        contactBlock: { kind: "stopped", since: new Date(NOW - MINUTE).toISOString() },
+        contactId: "contact_7",
+      }),
+    });
+    expect(html).toContain("Diese Person hat sich von automatischen Nachrichten abgemeldet");
+    expect(html).toContain('href="/contacts/contact_7"');
+    expect(html).toContain("Kontakt öffnen");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>DM senden/);
   });
 
   it("asks for a send's outcome until a minute after it is due", () => {

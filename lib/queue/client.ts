@@ -98,6 +98,10 @@ export interface ProcessPostbackJob {
   // since (lib/instagram/lost-tap-records.ts); its copies for a pause and its
   // follow re-checks carry the flag on but continue the same tap.
   lostTap?: boolean;
+  // B5: how often this tap was held back for the person's pause (a hand-off
+  // or the owner's own pause, lib/conversation/automation-block.ts); its
+  // copies are postback_<claim>_held_<n>, at most 3.
+  heldRequeue?: number;
 }
 
 // Scheduled after the link is delivered, to send the appreciation follow-up.
@@ -111,6 +115,9 @@ export interface ProcessFollowUpJob {
   commenterName?: string | null;
   // How often the follow-up was put back for the account's pause.
   pauseRequeue?: number;
+  // B5: how often it was held back for the person's pause
+  // (followup_<campaign>_<person>_held_<n>).
+  heldRequeue?: number;
 }
 
 // An inbound DM from a user. Campaigns with `dmTriggerEnabled` whose keywords
@@ -127,6 +134,13 @@ export interface ProcessMessageJob {
   receivedAt?: number;
   // How often the DM was put back for the account's pause.
   pauseRequeue?: number;
+  // B5: how often its answer was held back for the person's pause
+  // (message_<account>_<mid>_held_<n>).
+  heldRequeue?: number;
+  // B5: set on a copy queued for the account's pause that only sends the
+  // confirmation of this control word: the state was recorded by the job it
+  // copies, and no campaign answers the DM (lib/conversation/control-messages.ts).
+  control?: "handoff" | "stop" | "start";
 }
 
 // An inbound DM from a person without text a campaign could match (a photo,
@@ -188,6 +202,13 @@ export interface ProcessOfferJob {
   // How often this message was put back for the account's pause after a
   // Meta request limit, capped at MAX_PAUSE_REQUEUES.
   pauseRequeue?: number;
+  // B5: how often it was held back for the person's pause
+  // (`<its id>_held_<n>`, at most 3).
+  heldRequeue?: number;
+  // B5, start: on a start held for the person's pause, when the delivery
+  // queued the original start (epoch ms). A late start takes only a contact
+  // recorded by then.
+  queuedAt?: number;
 }
 
 // The catch-up after a lost Instagram connection (A1,
@@ -237,6 +258,14 @@ export const COMMENT_JOB_NAME = "process-comment";
 export const POSTBACK_JOB_NAME = "process-postback";
 export const FOLLOWUP_JOB_NAME = "process-followup";
 export const MESSAGE_JOB_NAME = "process-message";
+// B5: a DM with text that arrived in `standby` (another app receives the
+// conversation, Meta's Handover Protocol). Only the stop, start and hand-off
+// words count there (lib/conversation/control-messages.ts): no campaign
+// answers it, no confirmation goes out and its sender is not recorded. A job
+// of its own, with the message job's id (message_<account>_<mid>, so an
+// unsend removes it like any DM's job): a worker from before it ignores the
+// name, where it would answer a message job's DM. Data: ProcessMessageJob.
+export const STANDBY_MESSAGE_JOB_NAME = "process-standby-message";
 // A worker from before this job ignores its name (dispatchJob: "Ignoring
 // unknown job"), and BullMQ counts the job as done: it never runs again, not
 // even on the newer worker that follows, so that DM never counts for the

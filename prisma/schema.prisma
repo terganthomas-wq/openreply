@@ -83,6 +83,11 @@ model Workspace {
   /// Set only when that code creates it; never set on an existing workspace.
   reviewDemo        Boolean  @default(false)
 
+  /// B5: hand-off, stop and start words, the confirmations, the tags and the
+  /// pause lengths. Shape: lib/conversation/controls.ts. Null: the built-in
+  /// words, no confirmation, a reply by hand only logged (observe).
+  conversationControls Json?
+
   zernioConnection  ZernioConnection?
   members           WorkspaceMember[]
   invitations       WorkspaceInvitation[]
@@ -98,6 +103,7 @@ model Workspace {
   contactTags       ContactTag[]
   offers            Offer[]
   contactOffers     ContactOffer[]
+  conversationOptOuts ConversationOptOut[]
 
   @@index([ownerId])
 }
@@ -523,6 +529,23 @@ model Contact {
   /// Bumped by every upsert ("last seen").
   updatedAt          DateTime  @updatedAt
 
+  // B5 (lib/conversation/automation-state.ts): the path to a person and the
+  // stop word. Null in every column: automated messages run as usual.
+
+  /// No automated message started by the app before this time, and no answer
+  /// at all while the person asked for a person or the owner paused it.
+  /// 9999-12-31 means "until the owner resumes it".
+  automationPausedUntil DateTime?
+  /// HUMAN_REQUESTED | OWNER_REPLIED | OWNER_PAUSED, with the pause.
+  automationPauseReason String?
+  /// The person's last hand-off request (history, the e-mail's key).
+  humanRequestedAt      DateTime?
+  /// The last hand-off e-mail: at most one per 24 hours (its claim).
+  handoffMailSentAt     DateTime?
+  /// The person sent a stop word (or the owner marked them opted out): no
+  /// automated message at all until a start word or the owner lifts it.
+  automationStoppedAt   DateTime?
+
   workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
   tags             ContactTag[]
@@ -531,6 +554,24 @@ model Contact {
   @@unique([instagramAccountId, igsid])
   @@index([workspaceId, updatedAt])
   @@index([workspaceId, recipientHash])
+  @@index([instagramAccountId, automationPausedUntil])
+  @@index([instagramAccountId, automationStoppedAt])
+}
+
+/// B5: an opt-out that survives "Trennen", a reconnect and a contact deletion.
+/// Deleted with its workspace, or when the person sends a start word or the owner lifts it.
+model ConversationOptOut {
+  id                  String    @id @default(cuid())
+  workspaceId         String
+  /// InstagramAccount.instagramId (the business id), stable across reconnects.
+  businessInstagramId String
+  /// hashRecipientId(igsid) (lib/tracking/server.ts): never the IGSID itself.
+  recipientHash       String
+  stoppedAt           DateTime
+  createdAt           DateTime  @default(now())
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, businessInstagramId, recipientHash])
 }
 
 /// A free-text tag; createdAt is when it was first set (R2). Tag names are user content.

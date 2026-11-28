@@ -128,8 +128,9 @@ export function disconnectConfirmText(
   { t }: Pick<I18n, "t">,
   { account, campaigns, contacts }: { account: string; campaigns: number; contacts: number }
 ): string {
-  return t(
+  // B5: opt-outs are kept apart from the account's rows (ConversationOptOut).
+  return `${t(
     "Disconnect @{account}? This also deletes everything that belongs to the account: its campaigns ({campaigns}), its contacts with their tags and offer history ({contacts}), its DM logs, link statistics and follower history. This cannot be undone. To repair a connection, tap “Connect Instagram” instead: reconnecting keeps everything.",
     { account, campaigns, contacts }
-  );
+  )} ${t("Opt-outs stay respected after a reconnect.")}`;
 }

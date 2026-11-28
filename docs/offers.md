@@ -115,6 +115,26 @@ written in the 24 hours before, Instagram is not asked and Diagnostics says
 "Follow-up not sent: messaging window closed", which is why the editor warns
 about delays above 23 hours.
 
+## Paused or opted-out people
+
+The person's state (docs/human-handoff.md) counts before every offer
+message. Someone who opted out (a stop word, or "Mark as opted out") gets no
+offer: a start writes no row, a running offer stops with `CONTACT_STOPPED`
+("Person opted out" on the contact's page), and a stop also stops the
+person's open offers at once and removes their reminder. During a pause the
+offer's start, its pitch messages and its reminder wait for the pause's end
+(`<job id>_held_<n>`, at most 3) while the window from the person's last tap
+or DM is still open then; otherwise a start writes no row ("Offer skipped:
+messaging window closed"), so the offer stays available for the person's
+next trigger, and a running message stops as for a closed window. The
+confirmations and the card after "Ja, gerne!" and the sign-up confirmation
+answer the person's tap: they go out during a pause after the owner's reply
+by hand, and wait or stop with `CONTACT_PAUSED` ("Automation paused for this
+person") during a hand-off or the owner's own pause. A delivered offer is
+only reported, never changed. Once a pause is over, the person's next tap on
+the button continues a stopped offer as after any stop. The sign-up
+confirmation is reported skipped, the offer stays.
+
 ## The card image
 
 Instagram downloads the card's image itself, from a public `https` link.

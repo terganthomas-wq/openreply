@@ -7,22 +7,26 @@
  * concatenation, JSONB key removal and text search). The mocked suite
  * (contacts-api) proves which statements the route sends; only a database
  * shows that Postgres runs them as meant and that the cascades take the
- * tags and offer rows along. Skipped without TEST_DATABASE_URL; each run
- * builds its own throwaway schema from prisma/migrations and drops it at the
- * end.
+ * tags and offer rows along. B5: the owner's PATCH changes the person's
+ * state on the real row, with its opt-out record (plan S7 amendment B), and
+ * the data deletion keeps that record but scrubs the person from the new
+ * events. Skipped without TEST_DATABASE_URL; each run builds its own
+ * throwaway schema from prisma/migrations and drops it at the end.
  */
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { PrismaClient } from "../app/generated/prisma/client";
 
 const state = vi.hoisted(() => ({
   db: undefined as unknown as import("../app/generated/prisma/client").PrismaClient,
   context: null as { workspaceId: string; role: "OWNER" | "ADMIN" | "MEMBER" } | null,
+  // B5: the queued jobs a stop removes, by id.
+  removed: [] as string[],
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -38,8 +42,18 @@ vi.mock("@/lib/workspace-access", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/workspace-access")>()),
   getCurrentWorkspaceContext: async () => state.context,
 }));
+// B5: a stop removes the person's queued jobs; no Redis here.
+vi.mock("@/lib/queue/client", () => ({
+  getDMQueue: () => ({
+    remove: async (id: string) => {
+      state.removed.push(id);
+      return 1;
+    },
+  }),
+  getRedisConnection: () => null,
+}));
 
-import { DELETE, GET } from "../app/api/contacts/route";
+import { DELETE, GET, PATCH } from "../app/api/contacts/route";
 import { hashRecipientId } from "../lib/tracking/server";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -53,8 +67,17 @@ const BEN = "17841400000000002";
 let sql: Client;
 let db: PrismaClient;
 
-function apiRequest(method: string, query: string) {
-  return new NextRequest(`https://app.example.test/api/contacts${query}`, { method });
+function apiRequest(method: string, query: string, body?: unknown) {
+  return new NextRequest(`https://app.example.test/api/contacts${query}`, {
+    method,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+/** B5: one owner action on a contact, and the state it answers with. */
+async function patch(id: string, body: unknown) {
+  const response = await PATCH(apiRequest("PATCH", `?id=${id}`, body));
+  return { status: response.status, body: await response.json() };
 }
 
 async function listIds(query: string) {
@@ -434,6 +457,132 @@ describe.skipIf(!databaseUrl)("contacts API on a real Postgres", () => {
     expect(webhooks.wh_anna_b.payload).toEqual(comment("account_b", ANNA, "Prompt"));
     expect(webhooks.wh_other.payload).toEqual(comment("account_other", ANNA, "Prompt"));
     expect(webhooks.wh_tap_other.payload).toEqual(tap("account_other", ANNA));
+  });
+
+  describe("B5: the owner's actions on a person's automated messages", () => {
+    beforeEach(async () => {
+      vi.stubEnv("DEFAULT_LOCALE", "de");
+      state.removed = [];
+      await db.operationalEvent.deleteMany({});
+      await db.conversationOptOut.deleteMany({});
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("pauses, resumes, marks as opted out and lifts it on the real row, with one event each", async () => {
+      const before = Date.now();
+      const paused = await patch("anna", { action: "pause", hours: 24 });
+      expect(paused.status).toBe(200);
+      expect(paused.body.data.automation).toMatchObject({ state: "paused", reason: "OWNER_PAUSED", since: null });
+      const row = await db.contact.findUniqueOrThrow({ where: { id: "anna" } });
+      expect(row.automationPauseReason).toBe("OWNER_PAUSED");
+      expect(row.automationPausedUntil!.getTime()).toBeGreaterThanOrEqual(before + 24 * 60 * 60_000);
+      expect(row.automationPausedUntil!.getTime()).toBeLessThanOrEqual(Date.now() + 24 * 60 * 60_000);
+      expect(await listIds("?automation=paused")).toEqual(["anna"]);
+
+      expect((await patch("anna", { action: "resume" })).body.data.automation).toBeNull();
+      expect(await db.contact.findUniqueOrThrow({ where: { id: "anna" } })).toMatchObject({
+        automationPausedUntil: null,
+        automationPauseReason: null,
+      });
+
+      // An open offer stops with the opt-out; the delivered one stays as it is.
+      await db.offer.create({
+        data: {
+          id: "offer_open",
+          workspaceId: WORKSPACE,
+          name: "Checkliste",
+          offerMessages: ["Noch eine?"],
+          offerDelaysSeconds: [0],
+          offerButtonLabel: "Ja, gerne!",
+          cardTitle: "Checkliste",
+          cardButtonLabel: "Jetzt holen",
+          destinationUrl: "https://example.test/check",
+          linkSlug: "offer_open_slug",
+          tagOffered: "Checkliste angeboten",
+          tagInterested: "Checkliste Interesse",
+          tagSent: "Checkliste gesendet",
+          tagClicked: "Checkliste geklickt",
+        },
+      });
+      await db.contactOffer.create({
+        data: { id: "anna_open", workspaceId: WORKSPACE, contactId: "anna", offerId: "offer_open" },
+      });
+
+      const stopped = await patch("anna", { action: "stop" });
+      expect(stopped.body.data.automation).toMatchObject({ state: "stopped", until: null, reason: null });
+      const optedOut = await db.contact.findUniqueOrThrow({ where: { id: "anna" }, include: { tags: true } });
+      expect(optedOut.automationStoppedAt).not.toBeNull();
+      expect(optedOut.tags.map((tag) => tag.tag)).toContain("Abgemeldet");
+      expect(await db.conversationOptOut.findMany({ select: { workspaceId: true, businessInstagramId: true, recipientHash: true } })).toEqual([
+        { workspaceId: WORKSPACE, businessInstagramId: "ig_account", recipientHash: hashRecipientId(ANNA) },
+      ]);
+      expect(await db.contactOffer.findUniqueOrThrow({ where: { id: "anna_open" } })).toMatchObject({
+        stopReason: "CONTACT_STOPPED",
+      });
+      expect(await db.contactOffer.findUniqueOrThrow({ where: { id: "anna_offer" } })).toMatchObject({
+        stopReason: null,
+        stoppedAt: null,
+      });
+      expect(state.removed).toContain("offer_anna_open_reminder");
+      expect(await listIds("?automation=stopped")).toEqual(["anna"]);
+      expect(await listIds("?automation=paused")).toEqual([]);
+      // Anna on the other account and in the other workspace is someone else.
+      expect(
+        await db.contact.count({ where: { igsid: ANNA, automationStoppedAt: { not: null } } })
+      ).toBe(1);
+
+      expect((await patch("anna", { action: "lift-stop" })).body.data.automation).toBeNull();
+      const lifted = await db.contact.findUniqueOrThrow({ where: { id: "anna" }, include: { tags: true } });
+      expect(lifted.automationStoppedAt).toBeNull();
+      expect(lifted.tags.map((tag) => tag.tag)).not.toContain("Abgemeldet");
+      expect(await db.conversationOptOut.count()).toBe(0);
+
+      const events = await db.operationalEvent.findMany({ orderBy: { createdAt: "asc" } });
+      expect(events.map((event) => (event.payload as { kind: string }).kind)).toEqual([
+        "automation-paused-by-owner",
+        "automation-resumed",
+        "opt-out-by-owner",
+        "stop-lifted",
+      ]);
+      for (const event of events) {
+        expect(event).toMatchObject({ workspaceId: WORKSPACE, level: "INFO" });
+        expect(event.payload).toMatchObject({ userId: ANNA, contactId: "anna" });
+        expect(JSON.stringify(event)).not.toContain("@example.test");
+      }
+      await db.contactOffer.deleteMany({ where: { offerId: "offer_open" } });
+      await db.offer.delete({ where: { id: "offer_open" } });
+    });
+
+    it("keeps the opt-out record when the contact is deleted, and scrubs the person from its events", async () => {
+      expect((await patch("anna", { action: "stop" })).status).toBe(200);
+
+      const response = await DELETE(apiRequest("DELETE", "?id=anna"));
+      expect(response.status).toBe(200);
+
+      expect(await db.contact.count({ where: { id: "anna" } })).toBe(0);
+      // A keyed hash, no Instagram id: the person stays opted out.
+      expect(await db.conversationOptOut.count({ where: { recipientHash: hashRecipientId(ANNA) } })).toBe(1);
+      const event = await db.operationalEvent.findFirstOrThrow({
+        where: { message: { startsWith: "Marked as opted out" } },
+      });
+      expect(event.payload).toMatchObject({ kind: "opt-out-by-owner", contactId: "anna" });
+      expect(JSON.stringify(event.payload)).not.toContain(ANNA);
+    });
+
+    it("refuses a member, and finds no contact of another workspace", async () => {
+      state.context = { workspaceId: WORKSPACE, role: "MEMBER" };
+      expect((await patch("anna", { action: "stop" })).status).toBe(403);
+
+      state.context = { workspaceId: WORKSPACE, role: "ADMIN" };
+      expect((await patch("anna_other", { action: "stop" })).status).toBe(404);
+      expect((await patch("anna", { action: "pause", hours: 0 })).status).toBe(400);
+
+      expect(await db.contact.count({ where: { automationStoppedAt: { not: null } } })).toBe(0);
+      expect(await db.conversationOptOut.count()).toBe(0);
+    });
   });
 
   it("deletes nothing of another workspace", async () => {

@@ -45,6 +45,30 @@ offer stage, every tag and their clicks on campaign links. It shows the latest 1
 the latest 50 clicks. Entries of a deleted campaign say so, and a DM the person
 unsent says "Message unsent" instead of its text (below).
 
+## Paused and opted out
+
+A contact can be paused or opted out (docs/human-handoff.md). Paused: no
+automated message before `automationPausedUntil` (9999-12-31 means until the
+owner resumes it), with the reason in `automationPauseReason`:
+`HUMAN_REQUESTED` (the person wrote a hand-off word such as "Mensch",
+`humanRequestedAt` keeps when), `OWNER_REPLIED` (the owner answered by hand)
+or `OWNER_PAUSED` (the owner's "Pause automation"). Opted out:
+`automationStoppedAt` is set, by a stop word or the owner's "Mark as opted
+out", until a start word or "Lift opt-out". An opt-out is also kept in
+`ConversationOptOut`, keyed by the workspace, the account's Instagram
+business id and a keyed hash of the person, so it survives disconnecting
+the account, a reconnect and deleting the contact; the next contact of that
+person shows "Opted out" again as soon as anything is sent their way.
+
+The Contacts page shows the state on each row ("Asked for a person · paused
+until …", "Paused until …", "Opted out since …") and filters by it with the
+chips "Paused" and "Opted out" (`?automation=paused|stopped`, the link in
+the hand-off e-mail). A contact's page shows it with why and until or since
+when, and owners and admins resume, pause (24 hours, 72 hours, 7 days or
+until resumed), lift the opt-out or mark the person as opted out there
+(`PATCH /api/contacts?id=`). The stop tag ("Abgemeldet" or "Opted out" while
+nothing is saved) comes and goes with the opt-out; the hand-off tag stays.
+
 ## Unsent messages
 
 When someone unsends a DM, Meta reports it with a webhook and asks the app to
@@ -116,7 +140,10 @@ person asks for their data to be deleted. In one transaction:
   themselves stay, with their status and error, for Diagnostics.
 
 This cannot be undone. If the person comments, taps or writes again, they are
-recorded as a new contact and can be offered everything again. A comment whose
+recorded as a new contact and can be offered everything again. An opt-out
+stays: its record (`ConversationOptOut`, a keyed hash, no Instagram id) is
+not part of the contact, so someone who asked for no more messages gets
+none after their contact was deleted either. A comment whose
 DM was still being retried when the contact was deleted can still be answered,
 which records them anew.
 

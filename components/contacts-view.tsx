@@ -7,15 +7,21 @@
  * row per connected account, with their tags (R2). The search (a handle, or
  * a whole IGSID) runs on the server, debounced; the tag and account filters
  * narrow it further. The Offers page's funnel opens it with ?tag=.
+ *
+ * B5: each row shows whether automated messages to the person are paused or
+ * stopped, and two chips filter by it (?automation=paused|stopped, the link
+ * in the hand-off e-mail).
  */
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
+import { AutomationBadge, type AutomationView } from "@/components/contact-automation";
 import {
   CONTACT_SEARCH_MIN_LENGTH,
   CONTACTS_PAGE_SIZE,
   contactSearchTerm,
+  type AutomationFilter,
 } from "@/lib/contacts/query";
 import { useI18n } from "@/lib/i18n/provider";
 
@@ -29,6 +35,9 @@ const FILTER_FIELD =
   "w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 outline-none focus:border-accent/40";
 const PAGE_BUTTON =
   "px-3 py-1.5 rounded-lg text-xs font-medium text-muted border border-border hover:text-foreground hover:border-border-hover disabled:opacity-30 disabled:pointer-events-none";
+const CHIP_BASE = "px-3 py-1.5 rounded-lg text-xs font-medium transition-all";
+const CHIP_ON = "bg-accent/15 text-accent border border-accent/20";
+const CHIP_OFF = "text-muted border border-border hover:text-foreground hover:border-border-hover";
 
 interface ContactRow {
   id: string;
@@ -38,6 +47,8 @@ interface ContactRow {
   updatedAt: string;
   instagramAccount: { username: string };
   tags: { tag: string; createdAt: string }[];
+  /** B5: paused or stopped; null while automated messages run. */
+  automation?: AutomationView | null;
 }
 
 interface TagCount {
@@ -61,15 +72,18 @@ function requestKey(...parts: (string | number)[]) {
 export default function ContactsView({
   initialTag,
   initialQuery,
+  initialAutomation = "",
 }: {
   initialTag: string;
   initialQuery: string;
+  initialAutomation?: AutomationFilter;
 }) {
   const { t, locale } = useI18n();
   // What is typed, and the search it became once typing paused.
   const [query, setQuery] = useState(initialQuery);
   const [search, setSearch] = useState(() => contactSearchTerm(initialQuery));
   const [tag, setTag] = useState(initialTag);
+  const [automation, setAutomation] = useState<AutomationFilter>(initialAutomation);
   const [accountId, setAccountId] = useState("all");
   const [page, setPage] = useState(1);
   const [reloads, setReloads] = useState(0);
@@ -81,7 +95,7 @@ export default function ContactsView({
   const [failed, setFailed] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
 
-  const currentKey = requestKey(search, tag, accountId, page, reloads);
+  const currentKey = requestKey(search, tag, automation, accountId, page, reloads);
   const loading = loadedKey !== currentKey;
 
   useEffect(() => {
@@ -113,13 +127,14 @@ export default function ContactsView({
 
   useEffect(() => {
     let active = true;
-    const key = requestKey(search, tag, accountId, page, reloads);
+    const key = requestKey(search, tag, automation, accountId, page, reloads);
     const params = new URLSearchParams({
       page: String(page),
       limit: String(CONTACTS_PAGE_SIZE),
     });
     if (search) params.set("q", search);
     if (tag) params.set("tag", tag);
+    if (automation) params.set("automation", automation);
     if (accountId !== "all") params.set("instagramAccountId", accountId);
 
     fetch(`/api/contacts?${params}`, { cache: "no-store" })
@@ -154,7 +169,7 @@ export default function ContactsView({
     return () => {
       active = false;
     };
-  }, [search, tag, accountId, page, reloads]);
+  }, [search, tag, automation, accountId, page, reloads]);
 
   function changeTag(value: string) {
     setTag(value);
@@ -166,10 +181,16 @@ export default function ContactsView({
     setPage(1);
   }
 
+  function changeAutomation(value: AutomationFilter) {
+    setAutomation(value);
+    setPage(1);
+  }
+
   function clearFilters() {
     setQuery("");
     setSearch("");
     setTag("");
+    setAutomation("");
     setAccountId("all");
     setPage(1);
   }
@@ -183,7 +204,7 @@ export default function ContactsView({
 
   const typed = query.trim().replace(/^@+/, "");
   const searchTooShort = typed.length > 0 && contactSearchTerm(query) === "";
-  const filtered = Boolean(search || tag || accountId !== "all");
+  const filtered = Boolean(search || tag || automation || accountId !== "all");
   const total = pagination?.total ?? 0;
   // In the reader's alphabet: the database sorts by its own collation. A tag
   // from a link may have no contacts (yet): it stays selectable.
@@ -249,6 +270,26 @@ export default function ContactsView({
               onChange={changeAccount}
             />
           )}
+        </div>
+        {/* B5: whether automated messages to the person run. */}
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("Automated messages")}>
+          {(
+            [
+              ["", t("All")],
+              ["paused", t("Paused")],
+              ["stopped", t("Opted out")],
+            ] as const
+          ).map(([value, text]) => (
+            <button
+              key={value || "all"}
+              type="button"
+              onClick={() => changeAutomation(value)}
+              aria-pressed={automation === value}
+              className={`${CHIP_BASE} ${automation === value ? CHIP_ON : CHIP_OFF}`}
+            >
+              {text}
+            </button>
+          ))}
         </div>
         {searchTooShort && (
           <p className="text-xs text-muted">
@@ -357,6 +398,11 @@ export default function ContactsView({
                             <span className="font-mono text-xs">{handle}</span>
                           )}
                         </Link>
+                        {contact.automation && (
+                          <div className="mt-1">
+                            <AutomationBadge view={contact.automation} full />
+                          </div>
+                        )}
                       </td>
                       <td title={account} className="truncate px-4 py-3 text-muted">
                         {account}

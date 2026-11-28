@@ -34,6 +34,9 @@ const {
     operationalEvent: { create: vi.fn() },
     contact: { upsert: vi.fn(), updateMany: vi.fn() },
     contactTag: { createMany: vi.fn() },
+    // B5: opt-outs that outlive the account row.
+    conversationOptOut: { findUnique: vi.fn() },
+    workspace: { findUnique: vi.fn() },
   },
   mockSendPrivateReply: vi.fn(),
   mockSendPrivateReplyWithButton: vi.fn(),
@@ -92,6 +95,7 @@ vi.mock("@/lib/queue/client", () => ({
   POSTBACK_JOB_NAME: "process-postback",
   FOLLOWUP_JOB_NAME: "process-followup",
   MESSAGE_JOB_NAME: "process-message",
+  STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
   OFFER_JOB_NAME: "process-offer",
   CATCH_UP_JOB_NAME: "process-catch-up",
@@ -210,6 +214,8 @@ beforeEach(() => {
     username: "anna",
     lastInteractionAt: null,
   });
+  mockPrisma.conversationOptOut.findUnique.mockReset().mockResolvedValue(null);
+  mockPrisma.workspace.findUnique.mockReset().mockResolvedValue(null);
   mockSendPrivateReply.mockReset().mockResolvedValue({ recipient_id: "p", message_id: "m" });
   mockSendPrivateReplyWithButton.mockReset().mockResolvedValue({ recipient_id: "p", message_id: "m" });
   mockSendCommentReply.mockReset().mockResolvedValue({ id: "reply" });
