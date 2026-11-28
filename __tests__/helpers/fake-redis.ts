@@ -1,7 +1,7 @@
 /**
  * An in-memory stand-in for the few Redis commands the account pause, the
- * usage warnings and the unsent-message marker (B6) use, with expiry on the
- * (possibly faked) clock.
+ * usage warnings, the unsent-message marker (B6) and the register of the
+ * app's own sends (B5) use, with expiry on the (possibly faked) clock.
  *
  * `eval` runs the account pause's script (lib/queue/account-pause.ts) the way
  * its Lua does: set or extend, never shorten. It also runs the counter of the
@@ -163,6 +163,13 @@ export class FakeRedis {
       pexpireat: (key: string, at: number) => {
         steps.push(() => {
           this.sortedSet(key).expiresAt = Number(at);
+        });
+        return chain;
+      },
+      // B5: the marker of sends with an unknown outcome (lib/instagram/own-sends.ts).
+      pexpire: (key: string, ms: number) => {
+        steps.push(() => {
+          this.sortedSet(key).expiresAt = Date.now() + Number(ms);
         });
         return chain;
       },

@@ -6,6 +6,8 @@ import {
   ZernioDeliveryUnconfirmedError,
 } from "@/lib/zernio/client";
 import type { InstagramContext, ZernioContext } from "./context";
+import { isConfirmedSendRejection } from "./delivery-errors";
+import { markUnsureSend, registerOwnSend } from "./own-sends";
 
 type Button =
   | { type: "url"; title: string; url: string }
@@ -67,6 +69,35 @@ async function sendZernioMessage({
   };
 }
 
+/**
+ * B5: a message through the account's own Meta app, noted in the register of
+ * the app's own sends (lib/instagram/own-sends.ts), so its echo is never
+ * taken for a reply by hand: Meta's message id once it answered, or, when
+ * the outcome is unknown (no confirmed refusal, so it may have gone out),
+ * the time of the send to `recipientId`. A private reply names its commenter
+ * only when the caller passes them. Best effort: the register never fails or
+ * changes the send's own outcome.
+ */
+async function sentByUs<T extends { message_id?: string }>(
+  send: () => Promise<T>,
+  {
+    instagramAccountId,
+    recipientId,
+  }: { instagramAccountId: string; recipientId?: string | null }
+): Promise<T> {
+  let result: T;
+  try {
+    result = await send();
+  } catch (error) {
+    if (recipientId && !isConfirmedSendRejection(error)) {
+      await markUnsureSend(instagramAccountId, recipientId);
+    }
+    throw error;
+  }
+  await registerOwnSend(result?.message_id);
+  return result;
+}
+
 function linkButtons(buttons: meta.LinkButton[]): Button[] {
   return buttons
     .slice(0, 3)
@@ -79,19 +110,20 @@ export async function sendPrivateReply({
   commentId,
   message,
   postId,
+  recipientId,
 }: {
   context: InstagramContext;
   instagramAccountId: string;
   commentId: string;
   message: string;
   postId?: string;
+  /** B5: the commenter, for the register of the app's own sends. */
+  recipientId?: string | null;
 }) {
   if (context.provider === "META")
-    return meta.sendPrivateReply(
-      context,
-      instagramAccountId,
-      commentId,
-      message
+    return sentByUs(
+      () => meta.sendPrivateReply(context, instagramAccountId, commentId, message),
+      { instagramAccountId, recipientId }
     );
   return sendZernioMessage({ context, commentId, postId, text: message });
 }
@@ -104,6 +136,7 @@ export async function sendPrivateReplyWithButton({
   buttonTitle,
   payload,
   postId,
+  recipientId,
 }: {
   context: InstagramContext;
   instagramAccountId: string;
@@ -112,15 +145,21 @@ export async function sendPrivateReplyWithButton({
   buttonTitle: string;
   payload: string;
   postId?: string;
+  /** B5: the commenter, for the register of the app's own sends. */
+  recipientId?: string | null;
 }) {
   if (context.provider === "META")
-    return meta.sendPrivateReplyWithButton(
-      context,
-      instagramAccountId,
-      commentId,
-      text,
-      buttonTitle,
-      payload
+    return sentByUs(
+      () =>
+        meta.sendPrivateReplyWithButton(
+          context,
+          instagramAccountId,
+          commentId,
+          text,
+          buttonTitle,
+          payload
+        ),
+      { instagramAccountId, recipientId }
     );
   return sendZernioMessage({
     context,
@@ -147,13 +186,17 @@ export async function sendDirectMessageWithButton({
   payload: string;
 }) {
   if (context.provider === "META")
-    return meta.sendDirectMessageWithButton(
-      context,
-      instagramAccountId,
-      userId,
-      text,
-      buttonTitle,
-      payload
+    return sentByUs(
+      () =>
+        meta.sendDirectMessageWithButton(
+          context,
+          instagramAccountId,
+          userId,
+          text,
+          buttonTitle,
+          payload
+        ),
+      { instagramAccountId, recipientId: userId }
     );
   return sendZernioMessage({
     context,
@@ -170,6 +213,7 @@ export async function sendPrivateReplyWithLinkButton({
   text,
   buttons,
   postId,
+  recipientId,
 }: {
   context: InstagramContext;
   instagramAccountId: string;
@@ -177,14 +221,20 @@ export async function sendPrivateReplyWithLinkButton({
   text: string;
   buttons: meta.LinkButton[];
   postId?: string;
+  /** B5: the commenter, for the register of the app's own sends. */
+  recipientId?: string | null;
 }) {
   if (context.provider === "META")
-    return meta.sendPrivateReplyWithLinkButton(
-      context,
-      instagramAccountId,
-      commentId,
-      text,
-      buttons
+    return sentByUs(
+      () =>
+        meta.sendPrivateReplyWithLinkButton(
+          context,
+          instagramAccountId,
+          commentId,
+          text,
+          buttons
+        ),
+      { instagramAccountId, recipientId }
     );
   return sendZernioMessage({
     context,
@@ -207,11 +257,9 @@ export async function sendDirectMessage({
   message: string;
 }) {
   if (context.provider === "META")
-    return meta.sendDirectMessage(
-      context,
-      instagramAccountId,
-      userId,
-      message
+    return sentByUs(
+      () => meta.sendDirectMessage(context, instagramAccountId, userId, message),
+      { instagramAccountId, recipientId: userId }
     );
   return sendZernioMessage({ context, recipientId: userId, text: message });
 }
@@ -230,12 +278,16 @@ export async function sendDirectMessageWithLinkButton({
   buttons: meta.LinkButton[];
 }) {
   if (context.provider === "META")
-    return meta.sendDirectMessageWithLinkButton(
-      context,
-      instagramAccountId,
-      userId,
-      text,
-      buttons
+    return sentByUs(
+      () =>
+        meta.sendDirectMessageWithLinkButton(
+          context,
+          instagramAccountId,
+          userId,
+          text,
+          buttons
+        ),
+      { instagramAccountId, recipientId: userId }
     );
   return sendZernioMessage({
     context,
@@ -266,11 +318,9 @@ export async function sendDirectMessageWithCard({
   card: meta.CardMessage;
 }) {
   if (context.provider === "META")
-    return meta.sendDirectMessageWithCard(
-      context,
-      instagramAccountId,
-      userId,
-      card
+    return sentByUs(
+      () => meta.sendDirectMessageWithCard(context, instagramAccountId, userId, card),
+      { instagramAccountId, recipientId: userId }
     );
   // Zernio messages carry text with url or postback buttons and nothing else,
   // so the card goes out as its text and its button in this one request,

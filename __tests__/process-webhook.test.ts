@@ -39,6 +39,7 @@ vi.mock("@/lib/queue/client", () => ({
   POSTBACK_JOB_NAME: "process-postback",
   MESSAGE_JOB_NAME: "process-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
+  ECHO_JOB_NAME: "process-echo",
   STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   LOST_TAP_SEARCH_JOB_NAME: "process-lost-taps",
 }));
@@ -51,6 +52,7 @@ import {
   unsentMarkerKey,
 } from "../lib/conversation/unsent";
 import { processInstagramWebhook } from "../lib/queue/process-webhook";
+import { ownSendKey } from "../lib/instagram/own-sends";
 import { FakeRedis } from "./helpers/fake-redis";
 
 type Payload = Parameters<typeof processInstagramWebhook>[0]["payload"];
@@ -92,8 +94,15 @@ beforeEach(() => {
   queueRemove.mockReset().mockResolvedValue(1);
 });
 
+/** B5: note a message id in the register of the app's own sends. */
+async function registerOwnMessage(mid: string) {
+  await (state.redis as FakeRedis).set(ownSendKey(mid), "1", "PX", 6 * 60 * 60_000);
+}
+
 describe("payloads with nothing to do", () => {
-  it("returns on an echo of the account's own DM before any query", async () => {
+  it("returns on an echo of the app's own DM before any query, and queues nothing", async () => {
+    await registerOwnMessage("echo_mid");
+
     await processInstagramWebhook({
       payload: messagingPayload({
         sender: { id: ACCOUNT },
@@ -335,6 +344,7 @@ describe("DMs without text", () => {
   });
 
   it("record nothing for an echo, an unsent message or the account's own DM", async () => {
+    await registerOwnMessage("mid_echo");
     for (const event of [
       { sender: { id: ACCOUNT }, recipient: { id: READER }, message: { mid: "mid_echo", attachments: [{ type: "image" }], is_echo: true } },
       { sender: { id: READER }, recipient: { id: ACCOUNT }, message: { mid: "mid_deleted", is_deleted: true } },
@@ -344,6 +354,116 @@ describe("DMs without text", () => {
       await processInstagramWebhook({ payload: messagingPayload(event), provider: "META" });
       expect(queueAdd, JSON.stringify(event)).not.toHaveBeenCalled();
     }
+  });
+});
+
+// B5: a reply by hand is an echo the app did not send itself. The route
+// decides in Redis only, never with a query: the app's own sends are in a
+// register (lib/instagram/own-sends.ts), and any other echo becomes a
+// process-echo job 90 seconds later (lib/conversation/owner-reply.ts).
+describe("echoes and replies by hand", () => {
+  const ECHO = {
+    sender: { id: ACCOUNT },
+    recipient: { id: READER },
+    timestamp: 1_764_244_800_000,
+    message: { mid: "mid_by_hand", text: "Klar, ich schick dir den Plan gleich", is_echo: true },
+  };
+  const echoJob = (mid = "mid_by_hand") => [
+    "process-echo",
+    {
+      instagramAccountId: ACCOUNT,
+      recipientId: READER,
+      mid,
+      echoAt: 1_764_244_800_000,
+      appId: "absent",
+    },
+    {
+      jobId: `echo_${ACCOUNT}_${Buffer.from(mid).toString("base64url")}`,
+      delay: 90_000,
+      removeOnComplete: true,
+      removeOnFail: { age: 3600 },
+    },
+  ];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("queues an echo the app did not send as one delayed process-echo job, without a query or its text", async () => {
+    await processInstagramWebhook({ payload: messagingPayload(ECHO), provider: "META" });
+
+    expect(queueAdd.mock.calls).toEqual([echoJob()]);
+    expect(JSON.stringify(queueAdd.mock.calls)).not.toContain("Plan");
+    expect(prismaCallCount()).toBe(0);
+  });
+
+  it("does the same for an echo in standby", async () => {
+    await processInstagramWebhook({
+      payload: { object: "instagram", entry: [{ id: ACCOUNT, time: 1, standby: [ECHO] }] },
+      provider: "META",
+    });
+
+    expect(queueAdd.mock.calls).toEqual([echoJob()]);
+  });
+
+  it("drops an echo that names this app, and one the app registered as its own", async () => {
+    vi.stubEnv("META_APP_ID", "1234567890");
+    await processInstagramWebhook({
+      payload: messagingPayload({ ...ECHO, message: { ...ECHO.message, app_id: 1234567890 } }),
+      provider: "META",
+    });
+    await registerOwnMessage("mid_own");
+    await processInstagramWebhook({
+      payload: messagingPayload({ ...ECHO, message: { ...ECHO.message, mid: "mid_own" } }),
+      provider: "META",
+    });
+
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(prismaCallCount()).toBe(0);
+  });
+
+  it("names another app's echo as such", async () => {
+    vi.stubEnv("META_APP_ID", "1234567890");
+    await processInstagramWebhook({
+      payload: messagingPayload({ ...ECHO, message: { ...ECHO.message, app_id: "555" } }),
+      provider: "META",
+    });
+
+    expect(queueAdd.mock.calls[0][1]).toMatchObject({ appId: "other" });
+  });
+
+  it("looks at no echo of a Zernio account", async () => {
+    await processInstagramWebhook({ payload: messagingPayload(ECHO), provider: "ZERNIO" });
+
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the rest of the payload when Redis fails", async () => {
+    state.redis = { get: () => Promise.reject(new Error("Redis is down")), mget: () => Promise.resolve([]) };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await processInstagramWebhook({
+      payload: {
+        object: "instagram",
+        entry: [
+          {
+            id: ACCOUNT,
+            time: 1,
+            messaging: [ECHO],
+            changes: [
+              {
+                field: "comments",
+                value: { id: "comment_1", text: "LINK", from: { id: READER, username: "reader" }, media: { id: "media_1" } },
+              },
+            ],
+          },
+        ],
+      },
+      provider: "META",
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(queueAdd.mock.calls[0][0]).toBe("process-comment");
   });
 });
 

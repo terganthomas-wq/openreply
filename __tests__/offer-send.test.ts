@@ -23,6 +23,13 @@ const { mockPrisma, mockSendCard, mockSendLinkButton, mockSendText } =
   }));
 
 vi.mock("@/lib/db/client", () => ({ prisma: mockPrisma }));
+// B5: the register of the app's own sends (lib/instagram/own-sends.ts) is
+// best effort; here it never reaches a Redis.
+vi.mock("@/lib/queue/client", () => ({
+  getRedisConnection: () => {
+    throw new Error("no Redis in this test");
+  },
+}));
 
 // Only the three senders the chain uses are replaced. The error classes stay
 // the real ones, so the checks see exactly what handleResponse throws.

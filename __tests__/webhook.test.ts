@@ -12,6 +12,7 @@ import {
   parseMessageSenderEvents,
   parseReadEvents,
   parseStandbyMessageEvents,
+  parseEchoEvents,
   inboundMessagingAccountIds,
   inboundMessagingKind,
 } from "../lib/meta/webhook";
@@ -515,6 +516,66 @@ describe("parseStandbyMessageEvents", () => {
     expect(
       parseStandbyMessageEvents({ object: "page", entry: [] } as Parameters<typeof parseStandbyMessageEvents>[0])
     ).toEqual([]);
+  });
+});
+
+// B5: the echoes of the account's messages, from which a reply by hand is
+// told apart (lib/conversation/owner-reply.ts).
+describe("parseEchoEvents", () => {
+  // null leaves the recipient or the time out.
+  const echo = (message: Record<string, unknown>, recipient: string | null = "user_999", timestamp: number | null = 1_764_244_800_000) => ({
+    sender: { id: "ig_456" },
+    ...(recipient === null ? {} : { recipient: { id: recipient } }),
+    ...(timestamp === null ? {} : { timestamp }),
+    message: { is_echo: true, ...message },
+  });
+  const payload = (messaging: unknown[], standby: unknown[] = []) =>
+    ({
+      object: "instagram",
+      entry: [{ id: "ig_456", time: 1234567890, messaging, standby }],
+    }) as Parameters<typeof parseEchoEvents>[0];
+
+  it("reports the account's messages to a person, in messaging and in standby, without their text", () => {
+    const events = parseEchoEvents(
+      payload(
+        [
+          echo({ mid: "mid_hand", text: "Hallo, ich schreib dir gleich" }),
+          echo({ mid: "mid_app", attachments: [{ type: "template" }], app_id: 123 }),
+        ],
+        [echo({ mid: "mid_standby", text: "Antwort" }, "user_777", null)]
+      )
+    );
+
+    expect(events).toEqual([
+      { instagramAccountId: "ig_456", recipientId: "user_999", mid: "mid_hand", echoAt: 1_764_244_800_000, appId: null },
+      { instagramAccountId: "ig_456", recipientId: "user_999", mid: "mid_app", echoAt: 1_764_244_800_000, appId: "123" },
+      { instagramAccountId: "ig_456", recipientId: "user_777", mid: "mid_standby", echoAt: null, appId: null },
+    ]);
+    expect(JSON.stringify(events)).not.toContain("Hallo");
+  });
+
+  it("leaves out an echo without a recipient or a mid, one to the account itself, an unsent one and a person's own DM", () => {
+    expect(
+      parseEchoEvents(
+        payload([
+          echo({ mid: "mid_nobody" }, null),
+          echo({ text: "no mid" }),
+          echo({ mid: "mid_self" }, "ig_456"),
+          echo({ mid: "mid_unsent", is_deleted: true }),
+          { sender: { id: "user_999" }, recipient: { id: "ig_456" }, message: { mid: "mid_person", text: "Hi" } },
+        ])
+      )
+    ).toEqual([]);
+    expect(
+      parseEchoEvents({ object: "page", entry: [] } as Parameters<typeof parseEchoEvents>[0])
+    ).toEqual([]);
+  });
+
+  it("is left out by every parser that answers or records a person", () => {
+    const echoes = payload([echo({ mid: "mid_hand", text: "STOPP" })], [echo({ mid: "mid_sb", text: "STOPP" })]);
+    expect(parseMessageEvents(echoes)).toEqual([]);
+    expect(parseStandbyMessageEvents(echoes)).toEqual([]);
+    expect(parseMessageSenderEvents(echoes)).toEqual([]);
   });
 });
 

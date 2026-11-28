@@ -5,6 +5,13 @@ vi.mock("@/lib/db/client", () => ({
 vi.mock("@/lib/meta/oauth", () => ({
   decryptToken: (value: string) => `decrypted:${value}`,
 }));
+// B5: the register of the app's own sends (lib/instagram/own-sends.ts) is
+// best effort; here it never reaches a Redis.
+vi.mock("@/lib/queue/client", () => ({
+  getRedisConnection: () => {
+    throw new Error("no Redis in this test");
+  },
+}));
 import {
   cardFallbackText,
   createInstagramContext,

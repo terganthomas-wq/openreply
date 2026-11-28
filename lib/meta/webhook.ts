@@ -101,6 +101,12 @@ interface WebhookMessagingItem {
      * stored copy. Nothing answers it or records its sender any more.
      */
     redacted?: boolean;
+    /**
+     * B5: on an echo, the app that sent the message, where Meta names it
+     * (whether it does is checked in the live test). Our own app's id marks
+     * the echo as the app's own send (lib/queue/process-webhook.ts).
+     */
+    app_id?: string | number;
   };
 }
 
@@ -109,6 +115,22 @@ export interface WebhookMessageEvent {
   messageId: string;
   messageText: string;
   senderId: string;
+}
+
+/**
+ * B5: the echo of a message the account sent to a person (parseEchoEvents):
+ * by the app itself, by Instagram's own automatic answers, or by hand.
+ */
+export interface WebhookEchoEvent {
+  /** The business account (the entry). */
+  instagramAccountId: string;
+  /** The person the message went to. */
+  recipientId: string;
+  mid: string;
+  /** When Meta says the message was sent (epoch ms); null when it does not say. */
+  echoAt: number | null;
+  /** The sending app's id, where Meta names it. */
+  appId: string | null;
 }
 
 /** An inbound DM that has no text for a campaign to match (parseMessageSenderEvents). */
@@ -269,6 +291,46 @@ export function parseMessageEvents(
     }
   }
 
+  return events;
+}
+
+/**
+ * B5: the echoes of the messages the account sent to a person, in
+ * `messaging` and in `standby` (lib/conversation/owner-reply.ts tells a reply
+ * by hand from the app's own sends). An echo carries `is_echo`, the business
+ * as sender and the person as recipient. Left out: an echo without a mid or
+ * a recipient, one to the account itself, and one the account unsent.
+ */
+export function parseEchoEvents(payload: WebhookPayload): WebhookEchoEvent[] {
+  const events: WebhookEchoEvent[] = [];
+  if (payload?.object !== "instagram" || !Array.isArray(payload.entry)) return events;
+
+  for (const entry of payload.entry) {
+    if (typeof entry?.id !== "string" || !entry.id) continue;
+    const items = [
+      ...(Array.isArray(entry.messaging) ? entry.messaging : []),
+      ...(Array.isArray(entry.standby) ? entry.standby : []),
+    ];
+    for (const item of items) {
+      const message = item?.message;
+      if (!message || message.is_echo !== true || message.is_deleted) continue;
+      const mid = typeof message.mid === "string" ? message.mid : "";
+      const recipientId = item.recipient?.id;
+      if (!mid || typeof recipientId !== "string" || !recipientId) continue;
+      if (recipientId === entry.id) continue;
+      const appId =
+        typeof message.app_id === "string" || typeof message.app_id === "number"
+          ? String(message.app_id)
+          : null;
+      events.push({
+        instagramAccountId: entry.id,
+        recipientId,
+        mid,
+        echoAt: typeof item.timestamp === "number" && Number.isFinite(item.timestamp) ? item.timestamp : null,
+        appId: appId || null,
+      });
+    }
+  }
   return events;
 }
 

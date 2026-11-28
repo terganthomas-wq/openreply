@@ -51,6 +51,8 @@ const {
       upsert: vi.fn(),
       updateMany: vi.fn(),
       findUnique: vi.fn(),
+      // B5: a reply by hand reads the contact, never creates it.
+      findFirst: vi.fn(),
     },
     contactTag: {
       createMany: vi.fn(),
@@ -167,6 +169,7 @@ vi.mock("@/lib/queue/client", () => ({
   MESSAGE_JOB_NAME: "process-message",
   STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
+  ECHO_JOB_NAME: "process-echo",
   OFFER_JOB_NAME: "process-offer",
   CATCH_UP_JOB_NAME: "process-catch-up",
   LOST_TAP_SEARCH_JOB_NAME: "process-lost-taps",
@@ -244,6 +247,7 @@ import {
   BLOCKED_STOPPED_MESSAGE,
 } from "../lib/conversation/automation-block";
 import { controlsPrefill, PREFILL_CONFIRMATIONS } from "../lib/conversation/controls";
+import { isOwnSend, unsureSendNear } from "../lib/instagram/own-sends";
 import { FakeRedis } from "./helpers/fake-redis";
 import {
   FOLLOW_BUTTON_FALLBACK,
@@ -7620,6 +7624,65 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
 
       expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
       expect(mockSendDirectMessage.mock.calls[0][3]).toBe("Danke fürs Vorbeischauen!");
+    });
+  });
+
+  // The pause after a reply by hand (lib/conversation/owner-reply.ts): the
+  // app's own sends are registered, and an echo the app did not send is a
+  // job of its own that never calls Meta.
+  describe("a reply by hand", () => {
+    beforeEach(() => {
+      vi.stubEnv("REDIS_URL", "redis://register.test:6379");
+    });
+
+    it("registers the commenter after a private reply with an unknown outcome, so its echo is not counted", async () => {
+      mockSendPrivateReply.mockRejectedValue(new Error("socket hang up"));
+
+      await getProcessor()(createMockJob()).catch(() => {});
+
+      expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+      expect(await unsureSendNear("ig_456", "commenter_999", NOW + MINUTE)).toBe(true);
+    });
+
+    it("registers a delivered DM's id", async () => {
+      mockSendPrivateReply.mockResolvedValue({ recipient_id: "commenter_999", message_id: "mid_private_reply" });
+
+      await getProcessor()(createMockJob());
+
+      expect(await isOwnSend("mid_private_reply")).toBe(true);
+    });
+
+    it("runs an echo's job without asking Instagram anything, and pauses the person when pausing is on", async () => {
+      mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+        id: "ig_account_row_1",
+        workspaceId: "workspace_123",
+        provider: "META",
+        workspace: { conversationControls: { ...SAVED, ownerReply: { mode: "pause", pauseHours: 6 } } },
+      });
+      mockPrisma.contact.findFirst.mockResolvedValueOnce(contact());
+
+      await getProcessor()({
+        name: "process-echo",
+        id: "echo_ig_456_bWlkX2J5X2hhbmQ",
+        attemptsMade: 0,
+        timestamp: NOW,
+        data: {
+          instagramAccountId: "ig_456",
+          recipientId: "commenter_999",
+          mid: "mid_by_hand",
+          echoAt: NOW - 90_000,
+          appId: "absent",
+        },
+      });
+
+      expect(anySends()).toBe(0);
+      expect(mockGetUserFollowStatus).not.toHaveBeenCalled();
+      expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: { id: "contact_1", automationPausedUntil: null, automationPauseReason: null },
+        data: { automationPausedUntil: new Date(NOW - 90_000 + 6 * HOUR), automationPauseReason: "OWNER_REPLIED" },
+      });
+      expect(events("owner-reply-pause")).toHaveLength(1);
     });
   });
 });

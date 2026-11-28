@@ -3,19 +3,22 @@
 /**
  * B5 (Meta submission plan, part B): Settings, "Weg zu einem Menschen und
  * Abmeldung". The hand-off, stop and start words, the confirmation each
- * sends, the tags and how long a hand-off pauses
- * (GET/PUT /api/workspace/conversation-controls, lib/conversation/controls.ts).
+ * sends, the tags, how long a hand-off pauses, and what a reply by hand does
+ * (GET/PUT /api/workspace/conversation-controls, lib/conversation/controls.ts,
+ * lib/conversation/owner-reply.ts).
  *
  * While nothing is saved the card shows the built-in words and the proposed
- * texts in the reader's language: nothing is sent until the owner saves.
- * Saving keeps the stored setting for a reply by hand as it is. Owners and
- * admins save; members read.
+ * texts in the reader's language, and "only log" for a reply by hand:
+ * nothing is sent until the owner saves, and pausing after a reply by hand
+ * needs an explicit choice (plan S7 amendment E). Owners and admins save;
+ * members read.
  */
 
 import { useEffect, useState } from "react";
 import {
   CONFIRMATION_MAX,
   HANDOFF_PAUSE_HOURS_MAX,
+  OWNER_REPLY_PAUSE_HOURS_MAX,
   TAG_MAX,
   type ConversationControls,
   type ControlsIssue,
@@ -265,6 +268,53 @@ export default function ConversationControlsSettings() {
           {confirmation("startConfirmation", "controls-start-confirmation")}
         </fieldset>
 
+        <fieldset className="space-y-2">
+          <legend className={LABEL}>{t("When you reply by hand (in Instagram or in the Inbox)")}</legend>
+          <label className="flex flex-wrap items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="controls-owner-reply"
+              checked={form.ownerReplyMode === "pause"}
+              onChange={() => change("ownerReplyMode", "pause")}
+              disabled={readOnly}
+              className="h-4 w-4 accent-accent"
+            />
+            {t("pause automated messages to that person for")}
+            <input
+              type="number"
+              min={1}
+              max={OWNER_REPLY_PAUSE_HOURS_MAX}
+              aria-label={t("hours")}
+              value={form.ownerReplyPauseHours}
+              onChange={(event) => change("ownerReplyPauseHours", event.target.value)}
+              disabled={readOnly}
+              className={`${FIELD} w-24`}
+            />
+            {t("hours")}
+          </label>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="controls-owner-reply"
+              checked={form.ownerReplyMode === "observe"}
+              onChange={() => change("ownerReplyMode", "observe")}
+              disabled={readOnly}
+              className="h-4 w-4 accent-accent"
+            />
+            {t("Only log, do not pause yet")}
+          </label>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="controls-owner-reply"
+              checked={form.ownerReplyMode === "off"}
+              onChange={() => change("ownerReplyMode", "off")}
+              disabled={readOnly}
+              className="h-4 w-4 accent-accent"
+            />
+            {t("Off")}
+          </label>
+        </fieldset>
 
         <p className="text-xs text-muted">
           {t("Nothing is sent until you save. An empty field sends no confirmation.")}

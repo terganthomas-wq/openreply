@@ -26,7 +26,9 @@
  * B5: each conversation shows whether automated messages to the person are
  * paused or stopped (a badge in the list, a line above the open thread), and
  * owners and admins resume a pause or mark the person as opted out there.
- * Sending by hand works in every state.
+ * Sending by hand works in every state, and counts as a reply by hand: with
+ * pausing switched on in Settings it pauses the person, and the line shows
+ * that at once.
  */
 
 import type { Locale } from "@/lib/i18n";
@@ -569,6 +571,9 @@ export default function InboxPage() {
       });
       const data = await res.json();
       if (data.success) {
+        // B5: a reply by hand may pause the person's automated messages;
+        // the answer says how they stand now.
+        if (data.automation !== undefined) changeAutomation(active.id, data.automation);
         await loadMessages(active.id);
         // The thread was just read: the list's change is this send.
         void loadConversations("page", { checkThread: false });

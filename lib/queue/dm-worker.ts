@@ -92,6 +92,7 @@ import {
   handleControlMessage,
   type ControlAccount,
 } from "@/lib/conversation/control-messages";
+import { handleEcho } from "@/lib/conversation/owner-reply";
 import { lostTapAnswered } from "@/lib/instagram/lost-tap-records";
 import { LOST_TAP_SPACING_MS } from "@/lib/instagram/lost-tap-state";
 import { runLostTapSearch } from "@/lib/instagram/lost-tap-search";
@@ -110,7 +111,9 @@ import {
   FOLLOWUP_JOB_NAME,
   OFFER_JOB_NAME,
   STANDBY_MESSAGE_JOB_NAME,
+  ECHO_JOB_NAME,
   type DmQueueJob,
+  type ProcessEchoJob,
   type ProcessCatchUpJob,
   type ProcessCommentJob,
   type ProcessDmSenderJob,
@@ -1622,6 +1625,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           // own "I'm following" button, which sends the same prefix.
           payload: `${automation.requireFollow ? "followcheck" : "reveal"}:${automation.id}:open`,
           postId: mediaId,
+          // B5: the register of the app's own sends names the commenter.
+          recipientId: commenterId,
         });
       } else if (sendFollowPrompt) {
         // B9: a campaign without its own text gets the neutral built-in one.
@@ -1638,6 +1643,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           buttonTitle: request.buttonLabel,
           payload: `followcheck:${automation.id}`,
           postId: mediaId,
+          // B5: the register of the app's own sends names the commenter.
+          recipientId: commenterId,
         });
         if (request.builtIn) builtInText = "follow request";
       } else if (automation.trackedLinks.length > 0) {
@@ -1661,6 +1668,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
             text: bodyText,
             buttons: buttons,
             postId: mediaId,
+            recipientId: commenterId,
           });
           if (!linkText) builtInText = "link text";
         } catch (buttonError) {
@@ -1687,6 +1695,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
               commentId: commentId,
               message: fallbackMessage,
               postId: mediaId,
+              recipientId: commenterId,
             });
           } catch (fallbackError) {
             throw classifySendError(fallbackError);
@@ -1705,6 +1714,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           commentId: commentId,
           message: dmMessage,
           postId: mediaId,
+          // B5: the register of the app's own sends names the commenter.
+          recipientId: commenterId,
         });
       }
 
@@ -3911,6 +3922,14 @@ async function dispatchJob(job: Job<DmQueueJob>): Promise<void> {
   }
   if (job.name === DM_SENDER_JOB_NAME) {
     return processDmSender(job as Job<ProcessDmSenderJob>);
+  }
+  // B5: the echo of a message the account sent, which the app's register of
+  // its own sends did not know: perhaps a reply by hand
+  // (lib/conversation/owner-reply.ts). It never sends anything.
+  if (job.name === ECHO_JOB_NAME) {
+    const outcome = await handleEcho((job as Job<ProcessEchoJob>).data);
+    console.log(`[DM Worker] Echo ${job.id}: ${outcome}`);
+    return;
   }
   if (job.name === OFFER_JOB_NAME) {
     return processOffer(job as Job<ProcessOfferJob>);

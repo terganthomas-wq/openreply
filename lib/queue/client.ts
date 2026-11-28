@@ -162,6 +162,29 @@ export interface ProcessDmSenderJob {
   pauseRequeue?: number;
 }
 
+// B5: the echo of a message the account sent to a person that the app's
+// register of its own sends did not know when it arrived (lib/meta/webhook.ts
+// parseEchoEvents, lib/instagram/own-sends.ts). Queued 90 seconds late, so a
+// send whose register write came after its echo is known by then; the
+// worker decides whether it was a reply by hand (lib/conversation/owner-reply.ts).
+// No text. A worker from before it ignores the name: nothing pauses until
+// it is updated.
+export interface ProcessEchoJob {
+  // The Instagram business id.
+  instagramAccountId: string;
+  // The person the message went to.
+  recipientId: string;
+  mid: string;
+  // When Meta says the message was sent (epoch ms).
+  echoAt: number;
+  // Whether Meta named an app that is not this one, or no app at all.
+  appId: "other" | "absent";
+  // Not used: the route reads no account for an echo, and the job is never
+  // put back for a pause. Here because code that handles any job reads them.
+  accountConnectionId?: string;
+  pauseRequeue?: number;
+}
+
 // One step of a lead-magnet offer (lib/offers/worker.ts). "start" picks the
 // offer after a delivered link and creates its ContactOffer row; every later
 // phase sends one message for that row and queues the next one. "signup" is
@@ -248,6 +271,7 @@ export type DmQueueJob =
   | ProcessFollowUpJob
   | ProcessMessageJob
   | ProcessDmSenderJob
+  | ProcessEchoJob
   | ProcessOfferJob
   | ProcessCatchUpJob
   | ProcessLostTapSearchJob;
@@ -276,6 +300,10 @@ export const STANDBY_MESSAGE_JOB_NAME = "process-standby-message";
 // follow-up or an offer. DMs without text never go into the message job,
 // which an older worker would answer for "any word" campaigns.
 export const DM_SENDER_JOB_NAME = "process-dm-sender";
+// B5: ProcessEchoJob. A worker from before it ignores the name and BullMQ
+// counts the job as done, so a reply by hand in those minutes pauses
+// nobody; the job holds no text.
+export const ECHO_JOB_NAME = "process-echo";
 export const OFFER_JOB_NAME = "process-offer";
 // A worker from before the catch-up ignores this name (dispatchJob), and the
 // catch-up stays owed in the database until a newer worker runs it.

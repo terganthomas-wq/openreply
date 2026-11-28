@@ -93,7 +93,9 @@ seconds, up to 600 reads an hour for one open tab. Now
   timer read that fails stays silent, as it fails on every turn while Meta
   refuses the newest page.
 - Sending by hand (`POST /api/instagram/conversations`) is never capped and
-  does not count.
+  does not count. It is the owner's reply by hand (docs/human-handoff.md):
+  with pausing switched on, the person's automated messages pause right
+  after it, and the answer carries their state; it makes no extra Meta call.
 - When Redis fails or does not answer within 3 seconds, the read is allowed
   and a warning is logged: the cap protects the request limit, it is not an
   access control.

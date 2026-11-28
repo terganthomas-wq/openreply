@@ -3,7 +3,10 @@
  * in it. The list says per conversation whether automated messages to the
  * person are paused or stopped (their contact, or an opt-out record from
  * before a reconnect), from the database only and without another request
- * to Meta.
+ * to Meta. A reply sent from the Inbox is the owner's reply by hand: with
+ * pausing switched on it pauses the person at once, in observe mode it is
+ * only logged, switched off nothing happens, and the send never depends on
+ * it.
  *
  * The session and the database are stand-ins, Redis is in memory, and Meta
  * is fetch answered here.
@@ -14,8 +17,10 @@ import { NextRequest } from "next/server";
 const { mockPrisma, mockWorkspaceId, state } = vi.hoisted(() => ({
   mockPrisma: {
     instagramAccount: { findFirst: vi.fn() },
-    contact: { findMany: vi.fn() },
+    contact: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     conversationOptOut: { findMany: vi.fn() },
+    workspace: { findUnique: vi.fn() },
+    operationalEvent: { create: vi.fn() },
   },
   mockWorkspaceId: vi.fn(),
   state: { redis: null as unknown },
@@ -26,7 +31,8 @@ vi.mock("@/lib/auth", () => ({ getCurrentWorkspaceId: mockWorkspaceId }));
 vi.mock("@/lib/queue/client", () => ({ getRedisConnection: () => state.redis }));
 vi.mock("@/lib/meta/oauth", () => ({ decryptToken: () => "local-test-token" }));
 
-import { GET as listConversations } from "../app/api/instagram/conversations/route";
+import { GET as listConversations, POST as reply } from "../app/api/instagram/conversations/route";
+import { controlsPrefill, type ConversationControls } from "../lib/conversation/controls";
 import { hashRecipientId } from "../lib/tracking/server";
 import { FakeRedis } from "./helpers/fake-redis";
 
@@ -58,6 +64,9 @@ function graph() {
           messages: { data: [{ id: `m-${index}`, message: "Hallo", from: { id: person } }] },
         })),
       });
+    }
+    if (url.pathname.endsWith("/ig_owner/messages")) {
+      return Response.json({ recipient_id: "ig_free", message_id: "mid_by_hand" });
     }
     throw new Error(`unexpected Graph call ${url.pathname}`);
   });
@@ -108,6 +117,99 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+describe("POST /api/instagram/conversations: a reply by hand", () => {
+  const send = () =>
+    reply(
+      new NextRequest("https://dm.example.test/api/instagram/conversations", {
+        method: "POST",
+        body: JSON.stringify({ instagramAccountId: "account_1", recipientId: "ig_free", text: "Klar, gern!" }),
+      })
+    );
+  const saved = (mode: ConversationControls["ownerReply"]["mode"]): ConversationControls => ({
+    ...controlsPrefill("de"),
+    ownerReply: { mode, pauseHours: 6 },
+  });
+  const FREE = {
+    id: "contact_free",
+    username: "user_3",
+    lastInteractionAt: new Date(NOW - HOUR),
+    automationPausedUntil: null,
+    automationPauseReason: null,
+    automationStoppedAt: null,
+  };
+  const events = () =>
+    mockPrisma.operationalEvent.create.mock.calls.map(
+      ([args]) => (args as { data: { payload: { kind: string } } }).data.payload.kind
+    );
+
+  beforeEach(() => {
+    mockPrisma.contact.findFirst.mockResolvedValue(FREE);
+    mockPrisma.contact.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.operationalEvent.create.mockResolvedValue({});
+  });
+
+  it("pauses the person with pausing switched on, and answers how they stand now", async () => {
+    mockPrisma.workspace.findUnique.mockResolvedValue({ conversationControls: saved("pause") });
+    const until = new Date(NOW + 6 * HOUR);
+    mockPrisma.contact.findUnique
+      .mockResolvedValueOnce({ automationPausedUntil: null, automationPauseReason: null })
+      .mockResolvedValueOnce({ automationPausedUntil: until, automationPauseReason: "OWNER_REPLIED", automationStoppedAt: null });
+
+    const response = await send();
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.automation).toEqual({ state: "paused", until: until.toISOString(), reason: "OWNER_REPLIED", since: null });
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+      where: { id: "contact_free", automationPausedUntil: null, automationPauseReason: null },
+      data: { automationPausedUntil: until, automationPauseReason: "OWNER_REPLIED" },
+    });
+    expect(events()).toEqual(["owner-reply-pause"]);
+    // The contact is read, never created.
+    expect(mockPrisma.contact.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { workspaceId: "workspace_1", instagramAccountId: "account_1", igsid: "ig_free" } })
+    );
+  });
+
+  it("only logs it while pausing is not switched on (nothing saved: observe)", async () => {
+    mockPrisma.workspace.findUnique.mockResolvedValue({ conversationControls: null });
+
+    const body = await (await send()).json();
+
+    expect(body.success).toBe(true);
+    expect(body.automation).toBeNull();
+    expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
+    expect(events()).toEqual(["owner-reply-observed"]);
+  });
+
+  it("does nothing when it is switched off or the person has no contact", async () => {
+    mockPrisma.workspace.findUnique.mockResolvedValue({ conversationControls: saved("off") });
+    const off = await (await send()).json();
+    expect(off).not.toHaveProperty("automation");
+    expect(mockPrisma.contact.findFirst).not.toHaveBeenCalled();
+
+    mockPrisma.workspace.findUnique.mockResolvedValue({ conversationControls: saved("pause") });
+    mockPrisma.contact.findFirst.mockResolvedValue(null);
+    const nobody = await (await send()).json();
+    expect(nobody).not.toHaveProperty("automation");
+    expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("still answers that the message went out when the pause cannot be written", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockPrisma.workspace.findUnique.mockRejectedValue(new Error("database away"));
+
+    const response = await send();
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ success: true, data: { message_id: "mid_by_hand" } });
+    expect(body).not.toHaveProperty("automation");
+  });
 });
 
 describe("GET /api/instagram/conversations and the people's state", () => {

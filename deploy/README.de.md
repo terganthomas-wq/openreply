@@ -1092,7 +1092,8 @@ E-Mail-Einstellungen klappt alles andere trotzdem.
   bleibt eine Pause nach „Mensch“.
 
 **Einstellungen.** Die Karte „Weg zu einem Menschen und Abmeldung“ zeigt die
-Wörter, die Bestätigungen, die Tags und wie lange „Mensch“ pausiert.
+Wörter, die Bestätigungen, die Tags, wie lange „Mensch“ pausiert und was
+eine Antwort von dir bewirkt (unten).
 Solange nichts gespeichert ist, gelten die eingebauten Wörter, es geht
 keine Bestätigung raus, die Tags folgen `DEFAULT_LOCALE` und „Mensch“
 pausiert 72 Stunden. Die Karte schlägt Bestätigungen in deiner
@@ -1107,6 +1108,46 @@ einer Kampagne mit DM-Trigger sein (die Fehlermeldung nennt die Kampagne).
 Solange der laufende Worker die Funktion noch nicht kennt, sagt die Karte
 das.
 
+**Wenn du selbst antwortest.** Antwortest du einer Person von Hand (in der
+Instagram-App, in der Business Suite oder im *Postfach*), soll die Automatik
+dir nicht dazwischenfunken. Die Karte hat dafür drei Stufen: „automatische
+Nachrichten an diese Person pausieren für … Stunden“, „Nur protokollieren,
+noch nicht pausieren“ und „Aus“. Solange nichts gespeichert ist, gilt „Nur
+protokollieren“ mit 6 Stunden; pausieren musst du ausdrücklich wählen. 6
+statt 24 Stunden, weil eine 24-Stunden-Pause das Angebot 22 Stunden nach dem
+Link bei fast allen Personen ausfallen ließe, mit denen du schreibst. Der
+Plan: erst 2 Tage nur protokollieren, die *Diagnose* auf falsche Treffer
+prüfen, dann auf Pausieren stellen.
+
+- So erkennt das Tool eine Antwort von Hand: Jede Nachricht, die das Konto
+  schickt, kommt von Instagram als „Echo“ zurück, auch die des Tools. Das
+  Tool merkt sich deshalb 6 Stunden lang die Kennung jeder Nachricht, die es
+  selbst geschickt hat (Redis `own:mid:<Prüfwert>`, kein Text), und bei einem
+  Senden mit unklarem Ausgang 10 Minuten lang die Zeit
+  (`own:unsure:<konto>:<person>`). Ein Echo, das das Tool kennt, zählt nicht.
+  Jedes andere prüft der Worker 90 Sekunden später noch einmal. Kommt es
+  weniger als 10 Sekunden nach einer Nachricht der Person, gilt es als
+  automatische Antwort von Instagram selbst (Sofortantwort, FAQ) oder eines
+  anderen Tools, nicht als deine. Für Personen ohne Kontakt passiert nichts.
+- Pausieren heißt hier: Was das Tool von sich aus schickt (Angebot und seine
+  Nachrichten, Erinnerung, Folgenachricht, Lese-Fallback), wartet bis zum
+  Ende der Pause oder entfällt, wenn das 24-Stunden-Fenster vorher zugeht
+  (siehe Tabelle oben). Antworten auf einen Kommentar, einen Button oder ein
+  DM-Keyword der Person gehen weiter raus. Eine Pause nach „Mensch“ bleibt,
+  wie sie ist, und wird höchstens verlängert.
+- In der *Diagnose* steht jede Entscheidung: „You replied by hand:
+  automated messages to this person would pause until …“ (nur
+  protokolliert), „… paused until …“ oder „taken for an automatic answer“.
+- Antwortest du im *Postfach*, gilt das sofort, ohne auf das Echo zu warten,
+  und die Zeile über dem Gespräch zeigt die Pause gleich.
+- Nicht erkannt werden: eine Antwort von dir in den 3 Minuten nach einer
+  Nachricht des Tools mit unklarem Ausgang, und alles bei Konten über Zernio.
+- Beim Ausrollen: Bis „Worker now at …“ übergeht der alte Worker die
+  Echo-Aufträge, und was er selbst schickt, merkt er sich nicht. Echos seiner
+  letzten Nachrichten können deshalb kurz nach dem Update als „würde
+  pausieren“ in der *Diagnose* stehen; im Modus „Nur protokollieren“ ändert
+  das nichts.
+
 **Ausrollen und Zurückrollen.** Bis „Worker now at …“ kennt der laufende
 Worker die Wörter nicht und übergeht die Standby-Aufträge: In diesen Minuten
 wirkt kein Wort. Vor einem Zurückrollen die abgemeldeten Kontakte nur lesend
@@ -1119,8 +1160,9 @@ Ausrollen wieder (Migration und Schema bleiben stehen, siehe
 **Testen** mit einem eigenen Testkonto, nie mit Followern: „Mensch“
 schicken (Tag, E-Mail, Abzeichen), dann einen Test-Kommentar (bekommt
 nichts, *Kommentare* zeigt den Grund), „Automatik fortsetzen“, „Stopp“,
-„START“. Höchstens etwa 7 DMs pro Durchgang, über mindestens 90 Minuten
-verteilt.
+„START“. Dann antwortest du dem Testkonto in der Instagram-App von Hand:
+Nach etwa 2 Minuten steht „would pause“ in der *Diagnose*. Höchstens etwa 7
+DMs pro Durchgang, über mindestens 90 Minuten verteilt.
 
 ## Zugangsdaten
 

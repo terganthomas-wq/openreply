@@ -20,6 +20,7 @@ import {
   type AutomationView,
 } from "@/lib/conversation/automation-block";
 import { CONTACT_STATE_SELECT } from "@/lib/conversation/automation-state";
+import { recordOwnerReply } from "@/lib/conversation/owner-reply";
 import { prisma } from "@/lib/db/client";
 import { hashRecipientId } from "@/lib/tracking/server";
 
@@ -88,6 +89,39 @@ async function withAutomation(
       error instanceof Error ? error.message : "unknown error"
     );
     return items;
+  }
+}
+
+/**
+ * B5: the reply by hand that just went out, as the workspace's setting says
+ * (pause, observe, off). The person's state afterwards; undefined when it is
+ * not known (no contact, the setting off) or could not be written, which is
+ * logged: the message is sent either way.
+ */
+async function ownerReplied(
+  account: { id: string; workspaceId: string },
+  recipientId: string
+): Promise<AutomationView | null | undefined> {
+  try {
+    const workspace = await prisma.workspace.findUnique({
+      where: { id: account.workspaceId },
+      select: { conversationControls: true },
+    });
+    const reply = await recordOwnerReply({
+      account: { id: account.id, workspaceId: account.workspaceId, workspace },
+      igsid: recipientId,
+      at: Date.now(),
+      source: "inbox",
+    });
+    return reply.outcome === "off" || reply.outcome === "no-contact"
+      ? undefined
+      : reply.automation;
+  } catch (error) {
+    console.error(
+      "[Conversations] Could not apply the pause after a reply by hand:",
+      error instanceof Error ? error.message : "unknown error"
+    );
+    return undefined;
   }
 }
 
@@ -221,7 +255,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// Send a direct message reply.
+// Send a direct message reply. It is the owner's reply by hand (B5,
+// lib/conversation/owner-reply.ts): once Meta accepted it, the workspace's
+// rule for that applies at once, without waiting for the echo. With pausing
+// switched on the person's automated messages pause; otherwise it is only
+// logged. The answer carries the person's state (`automation`) when their
+// contact is known. Never blocked by that state: a person answers in every
+// state.
 export async function POST(request: NextRequest) {
   const workspaceId = await getCurrentWorkspaceId();
   if (!workspaceId) {
@@ -272,7 +312,12 @@ export async function POST(request: NextRequest) {
       userId: body.recipientId,
       message: text,
     });
-    return NextResponse.json({ success: true, data: result });
+    const automation = await ownerReplied(account, body.recipientId);
+    return NextResponse.json({
+      success: true,
+      data: result,
+      ...(automation !== undefined ? { automation } : {}),
+    });
   } catch (err) {
     console.error("[Conversations] Send error:", err);
     // Surface Meta's own message — the common case is the 24-hour messaging

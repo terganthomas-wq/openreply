@@ -62,6 +62,7 @@ vi.mock("@/lib/queue/client", () => ({
   FOLLOWUP_JOB_NAME: "process-followup",
   MESSAGE_JOB_NAME: "process-message",
   DM_SENDER_JOB_NAME: "process-dm-sender",
+  ECHO_JOB_NAME: "process-echo",
   STANDBY_MESSAGE_JOB_NAME: "process-standby-message",
   OFFER_JOB_NAME: "process-offer",
   CATCH_UP_JOB_NAME: "process-catch-up",

@@ -213,6 +213,65 @@ A new pause never shortens one that runs: it ends at the later of both, and
 its reason is the stricter one (a hand-off stays a hand-off). "Resume
 automation" ends any pause.
 
+## A reply by hand
+
+When the owner answers a person by hand (in the Instagram app, in the
+Business Suite or in the Inbox), automated messages to that person can pause
+(decision 7), so the app does not talk over a conversation a person took
+over (`lib/conversation/owner-reply.ts`). Settings has three modes: pause
+for N hours (1 to 168), only log ("observe"), or off. While nothing is saved
+the mode is observe with 6 hours, and pausing needs an explicit choice: a
+24-hour pause would end the 22-hour offer of nearly everyone the owner talks
+to. Recommended: observe for two days, check the events, then switch to
+pause.
+
+Every message the account sends comes back as an echo (`message.is_echo`,
+the business as sender, the person as recipient), the app's own included. A
+reply by hand is an echo the app did not send:
+
+1. `lib/instagram/send-messages.ts` registers each send through the
+   account's own Meta app (`lib/instagram/own-sends.ts`): after Meta's answer
+   `own:mid:<digest of message_id>` for 6 hours; after a send whose outcome
+   is unknown (no confirmed refusal) the time in
+   `own:unsure:<account>:<person>` for 10 minutes. The private-reply senders
+   take an optional `recipientId` (the commenter) for this marker; the
+   worker passes it at all five call sites. Best effort, at most 2 seconds,
+   never failing a send; about 200 bytes per sent message for 6 hours.
+2. The webhook route (`lib/queue/process-webhook.ts`), Redis only and before
+   anything else, reads echoes in `messaging` and `standby`
+   (`parseEchoEvents`). One whose `message.app_id` is this app's
+   (`META_APP_ID` or `INSTAGRAM_APP_ID`, if Meta sends the field at all) or
+   whose mid is registered is dropped. Any other becomes a `process-echo`
+   job (`echo_<account>_<base64url mid>`, 90 seconds late, removed when done
+   and an hour after failing) with the account, the person, the mid, the
+   time and whether another app was named; no text. An echo-only payload
+   still costs no query and no WebhookEvent row. Errors are logged and never
+   fail the webhook.
+3. The worker (`handleEcho`): registered by now (the 90 seconds cover a
+   register write that came after its echo), or an unknown-outcome send to
+   the same person between 3 minutes before and 5 seconds after the echo:
+   nothing. Not a Meta account, unknown, or mode off: nothing. The contact is
+   read, never created (plan amendment F): an echo to someone without one
+   ends there, with no row and no event. An echo within 10 seconds after the
+   person's own last tap or DM is taken for an automatic answer of Instagram
+   (instant reply, FAQ) or another tool: INFO `owner-reply-automatic`,
+   nothing paused. Otherwise, mode pause: a pause `OWNER_REPLIED` until the
+   echo's time plus the hours (a running pause is only extended, a hand-off
+   stays a hand-off), INFO `owner-reply-pause`; mode observe: INFO
+   `owner-reply-observed` ("would pause"). A Redis error fails the job, so
+   BullMQ tries again instead of pausing on a guess. A pause starts no
+   clean-up: what it holds back waits or ends by the table above.
+4. The Inbox's own send (`POST /api/instagram/conversations`) applies the
+   same rule right after Meta accepted it, without waiting for the echo, and
+   answers the person's state as `automation`; its echo is registered like
+   any send of the app.
+
+Not detected, by design: a reply by hand within 3 minutes after a send of
+the app's whose outcome was unknown, and anything on Zernio accounts (no Meta
+webhooks). Until the worker update, an older worker ignores `process-echo`
+jobs and registers nothing, so echoes of its last sends may show up as
+"would pause" right after the update; in observe mode that changes nothing.
+
 ## Settings
 
 Settings has a card "Path to a person and opt-out" (owners and admins save,
@@ -236,7 +295,9 @@ back! You'll get our messages again." None of them names an automation.
 Limits (`PUT /api/workspace/conversation-controls`): 1 to 20 words per list,
 each at most 40 characters and not empty once normalized, no word in two
 lists; confirmations at most 1,000 characters, tags at most 100; the
-hand-off pause 1 to 720 hours or until resumed. A word that is a whole
+hand-off pause 1 to 720 hours or until resumed, the pause after a reply by
+hand 1 to 168 hours. The card opens with the mode in effect: "Only log, do
+not pause yet" while nothing is saved, so saving only the texts keeps it. A word that is a whole
 keyword of a campaign with the DM trigger on is refused with the campaign's
 name (that campaign would never get the DM). An empty confirmation sends
 nothing; an empty tag adds none.
@@ -246,8 +307,8 @@ nothing; an empty tag adds none.
 Migration `20261127210000_b5_conversation_controls` adds five nullable
 `Contact` columns with two indexes, `Workspace.conversationControls` and the
 table `ConversationOptOut`. An older worker reads none of them and ignores
-`process-standby-message` jobs: until `update-worker.sh` has run, control
-words have no effect. The settings card says so while the running worker's
+`process-standby-message` and `process-echo` jobs: until `update-worker.sh`
+has run, control words and replies by hand have no effect. The settings card says so while the running worker's
 heartbeat lacks `conversation-controls` (`WORKER_FEATURES`, a notice, no
 gate).
 

@@ -1,6 +1,8 @@
 import { prisma } from '@/lib/db/client';
-import { COMMENT_JOB_NAME, DM_SENDER_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME, STANDBY_MESSAGE_JOB_NAME } from '@/lib/queue/client';
-import { inboundMessagingAccountIds, parseCommentEvents, parseMessageEvents, parseMessageSenderEvents, parsePostbackEvents, parseReadEvents, parseStandbyMessageEvents, parseUnsentMessages } from '@/lib/meta/webhook';
+import { COMMENT_JOB_NAME, DM_SENDER_JOB_NAME, ECHO_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME, STANDBY_MESSAGE_JOB_NAME } from '@/lib/queue/client';
+import { inboundMessagingAccountIds, parseCommentEvents, parseEchoEvents, parseMessageEvents, parseMessageSenderEvents, parsePostbackEvents, parseReadEvents, parseStandbyMessageEvents, parseUnsentMessages } from '@/lib/meta/webhook';
+import { isOwnSend } from '@/lib/instagram/own-sends';
+import { ECHO_DELAY_MS, echoJobId, ownAppIds } from '@/lib/conversation/owner-reply';
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
 import { MANUAL_MATCHED_KEYWORD } from '@/lib/comments/manual';
 import {
@@ -23,13 +25,60 @@ function isCommentRow(commentId: string): boolean {
   return !commentId.startsWith('reveal:') && !commentId.startsWith('dm:');
 }
 
+/**
+ * B5: the echoes of messages the account sent to a person, for the pause
+ * after a reply by hand (lib/conversation/owner-reply.ts). Redis only, never
+ * a query, so an echo-only payload still costs the database nothing: an echo
+ * that names this app or whose message id the app registered as its own send
+ * is dropped; any other becomes a process-echo job 90 seconds later, which
+ * decides. Never fails the webhook: an error is logged and the rest goes on.
+ */
+async function queueUnknownEchoes(payload: InstagramPayload): Promise<void> {
+  const echoes = parseEchoEvents(payload as Parameters<typeof parseEchoEvents>[0]);
+  if (echoes.length === 0) return;
+  const ours = new Set(ownAppIds());
+  for (const echo of echoes) {
+    try {
+      if (echo.appId && ours.has(echo.appId)) continue;
+      if (await isOwnSend(echo.mid)) continue;
+      await getDMQueue().add(
+        ECHO_JOB_NAME,
+        {
+          instagramAccountId: echo.instagramAccountId,
+          recipientId: echo.recipientId,
+          mid: echo.mid,
+          echoAt: echo.echoAt ?? Date.now(),
+          appId: echo.appId ? 'other' : 'absent',
+        },
+        {
+          jobId: echoJobId(echo.instagramAccountId, echo.mid),
+          delay: ECHO_DELAY_MS,
+          removeOnComplete: true,
+          removeOnFail: { age: 3600 },
+        }
+      );
+    } catch (error) {
+      console.error(
+        '[Webhook] Could not check an echo for a reply by hand:',
+        error instanceof Error ? error.message : 'unknown error'
+      );
+      // Redis does not answer: the other echoes would wait the same way.
+      return;
+    }
+  }
+}
+
 export async function processInstagramWebhook({ payload: incoming, provider, workspaceId }: {
   payload: InstagramPayload; provider: InstagramProvider; workspaceId?: string;
 }) {
   if (incoming.object !== 'instagram' || !Array.isArray(incoming.entry)) return;
-  // Every DM the account sends comes back as an echo, which the parsers drop.
-  // A payload that holds nothing else would still cost an account lookup and a
-  // WebhookEvent insert and update, and wake the database for nothing. Nothing
+  // B5: a reply by hand shows up as an echo; checked before anything else,
+  // without a query.
+  if (provider === 'META') await queueUnknownEchoes(incoming);
+  // Every DM the account sends comes back as an echo, which the parsers below
+  // drop (B5 looked at it above, in Redis only). A payload that holds nothing
+  // else would still cost an account lookup and a WebhookEvent insert and
+  // update, and wake the database for nothing. Nothing
   // reads such a row: Diagnostics shows failed events only, and the sweep
   // reads comment payloads. A payload with anything a person did in a DM is
   // kept even when no job comes of it (a reaction, an event in `standby`
