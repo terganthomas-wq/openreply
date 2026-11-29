@@ -107,6 +107,23 @@ async function column(workspaceId: string) {
   return rows[0] as { isNull: boolean; value: unknown; updatedAt: Date };
 }
 
+// The German set as a workspace saved it before the reply word (B7).
+function savedBeforeReplyWord(): unknown {
+  const before = structuredClone(german) as unknown as { campaign: Record<string, unknown> };
+  for (const field of ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"]) {
+    delete before.campaign[field];
+  }
+  return before;
+}
+
+// Writes the column with SQL, past the route's checks.
+async function storeRaw(value: unknown) {
+  await sql.query(`UPDATE "${schema}"."Workspace" SET "messageDefaults" = $1 WHERE id = $2`, [
+    JSON.stringify(value),
+    WORKSPACE,
+  ]);
+}
+
 describe.skipIf(!databaseUrl)("message defaults on a real Postgres", () => {
   beforeAll(async () => {
     sql = new Client({ connectionString: databaseUrl });
@@ -179,21 +196,20 @@ describe.skipIf(!databaseUrl)("message defaults on a real Postgres", () => {
   });
 
   // B7 (plan S8 amendment A): defaults saved before the reply word read with
-  // it from the reader's language, and the next save stores them complete.
+  // its words and hint from the reader's language and both switches off (R7
+  // review, R7K2/R7L1), and the next save stores them complete.
   it("reads defaults saved before the reply word in the reader's language and completes them on the next save", async () => {
-    const before = structuredClone(german) as unknown as { campaign: Record<string, unknown> };
-    for (const field of ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"]) {
-      delete before.campaign[field];
-    }
-    await sql.query(`UPDATE "${schema}"."Workspace" SET "messageDefaults" = $1 WHERE id = $2`, [
-      JSON.stringify(before),
-      WORKSPACE,
-    ]);
+    const before = savedBeforeReplyWord();
+    await storeRaw(before);
 
     // German: the reply word off, with the German words and hint.
     expect(await read()).toEqual(german);
     state.locale = "en";
-    expect((await read())?.campaign).toMatchObject({ replyWordEnabled: true, replyWords: ["yes"] });
+    expect((await read())?.campaign).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: ["yes"],
+      linkAsTextEnabled: false,
+    });
     // Reading wrote nothing.
     expect((await column(WORKSPACE)).value).toEqual(before);
 
@@ -202,6 +218,34 @@ describe.skipIf(!databaseUrl)("message defaults on a real Postgres", () => {
     expect((await column(WORKSPACE)).value).toEqual({
       ...german,
       campaign: { ...german.campaign, dmMessage: "Hier 👇" },
+    });
+  });
+
+  // R7 review (R7K2/R7L1): an English interface that saves or resets only
+  // the offer texts of such a set stores its campaign part complete, with
+  // the English words and hint but both switches off, and a German reader
+  // then reads them off.
+  it.each([
+    ["a save of the offer texts", () => save({ offer: { cardButtonLabel: "Holen" } })],
+    ["a reset of the offer texts", () => reset("?section=offer")],
+  ])("stores both switches off with %s in an English interface", async (_label, request) => {
+    await storeRaw(savedBeforeReplyWord());
+    state.locale = "en";
+
+    expect((await request()).status).toBe(200);
+
+    const stored = (await column(WORKSPACE)).value as MessageDefaults;
+    expect(stored.campaign).toEqual({
+      ...german.campaign,
+      replyWordEnabled: false,
+      replyWords: ["yes"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: false,
+    });
+    state.locale = "de";
+    expect((await read())?.campaign).toMatchObject({
+      replyWordEnabled: false,
+      linkAsTextEnabled: false,
     });
   });
 

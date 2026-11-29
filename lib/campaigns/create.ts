@@ -296,7 +296,9 @@ async function workspaceMessageDefaults(
  * defaults: as in the editor, a new campaign starts it right after the link
  * (offerDelayHours 0, the schema's default) unless the body asks for the
  * late start. Saved defaults from before B7 read with the reply word and
- * the links as text off (no fill here, whatever the language).
+ * the links as text off (no fill here, whatever the language), and so do
+ * such sets once the defaults route has stored them complete, in any
+ * interface language: it fills both switches off too (parseMessageDefaults).
  */
 export async function campaignDefaultsFor(
   workspaceId: string

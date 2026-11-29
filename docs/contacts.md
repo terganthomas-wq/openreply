@@ -89,9 +89,12 @@ route does it in the same request and asks Instagram nothing
   data and from the DM log entries it wrote. A reply word (B7) is answered by
   a postback job of its own, `replyword_<account>_<mid>`, removed the same
   way; it and every copy of it check the marker below before anything leads
-  to Instagram, so none sends the link, and a link that waited for an account
-  pause on its behalf is logged "Not sent: the person unsent the message".
-  It holds the DM's id, never its text.
+  to Instagram, and again after asking Instagram about the person (the
+  follow check, a live name lookup) and right before the link is reserved
+  and sent, so a running job sends neither the follow request nor the link
+  for a word unsent by then, and a link that waited for an account pause on
+  its behalf is logged "Not sent: the person unsent the message". It holds
+  the DM's id, never its text.
 - The stored Meta notifications (`WebhookEvent`) of the last 30 days that hold
   the message lose its content: text, attachments, what it replied to. Its id
   and Meta's flags stay, so the messaging silence check still counts it, and

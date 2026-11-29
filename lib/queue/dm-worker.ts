@@ -431,7 +431,9 @@ function tapTime(job: Job<ProcessPostbackJob>): number {
 }
 
 // What the DM log row of a tap's link says brought it: the tap, or a typed
-// reply word standing in for it (B7).
+// reply word standing in for it (B7). The row (reveal:<person>) is reused
+// for every link to the person, so every write of it sets this, not only
+// the first: it names what brought the latest link.
 function tapRowText(job: Job<ProcessPostbackJob>): string {
   return job.data.replyWord ? REPLY_WORD_ROW_TEXT : BUTTON_TAP_ROW_TEXT;
 }
@@ -751,18 +753,24 @@ async function undoDmLogWaiting(
  * PENDING with the time of the next try. A row that says the message went
  * out keeps saying so: another job sent it meanwhile, or, on a tap's row, an
  * earlier tap did, which the read fallback must still see.
+ *
+ * A tap's row (reveal:) is one per person and campaign, reused for every
+ * link: it also takes the label of what brings the link that waits, a tap
+ * or a reply word (tapRowText). Any other row keeps its text, which B6 may
+ * have removed.
  */
 async function markDmLogWaiting(
   row: Prisma.DmLogUncheckedCreateInput,
   reason: string
 ): Promise<void> {
+  const label = row.commentId.startsWith("reveal:") ? { commentText: row.commentText } : {};
   const { count } = await prisma.dmLog.updateMany({
     where: {
       automationId: row.automationId,
       commentId: row.commentId,
       status: { not: "SENT" },
     },
-    data: { status: "PENDING", errorMessage: reason },
+    data: { status: "PENDING", errorMessage: reason, ...label },
   });
   if (count > 0) return;
   try {
@@ -2126,6 +2134,7 @@ async function holdTapForPause({
       errorMessage: pauseWindowClosedMessage(resumeAt),
     },
     update: {
+      commentText: tapRowText(job),
       status: "FAILED",
       errorMessage: pauseWindowClosedMessage(resumeAt),
     },
@@ -2377,14 +2386,20 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   // B7 with B6: a reply word the person unsent is answered by neither this
   // job nor any copy of it (their ids do not name the DM, so the clean-up
   // cannot remove them), and Instagram is asked nothing. A link that waits
-  // for the account's pause on its behalf ends with B6's reason.
-  if (job.data.replyWord && (await isMarkedUnsent(job.data.mid))) {
+  // for the account's pause on its behalf ends with B6's reason. Looked at
+  // here, before any Meta call, and again after the calls that ask Instagram
+  // about the person (the follow check, a live name lookup): the clean-up
+  // cannot remove a job that runs, so a word unsent meanwhile still gets
+  // neither the follow prompt nor the link (R7 review, R7K4).
+  const replyWordUnsent = async (): Promise<boolean> => {
+    if (!job.data.replyWord || !(await isMarkedUnsent(job.data.mid))) return false;
     if (pauseCopy || job.data.heldRequeue) {
       await settleWaitingReveal(automationId, userId, UNSENT_NOT_SENT);
     }
     console.log(`[DM Worker] Reply word ${job.id} was unsent: not answered`);
-    return;
-  }
+    return true;
+  };
+  if (await replyWordUnsent()) return;
 
   const automation = await findConversationCampaign(
     {
@@ -2667,7 +2682,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           status: "FAILED",
           errorMessage: message,
         },
-        update: { status: "FAILED", errorMessage: message },
+        update: { commentText: tapRowText(job), status: "FAILED", errorMessage: message },
       });
     }
     throw new AccountPausedError(message, pausedUntil);
@@ -2751,6 +2766,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
       }
       throw error;
     }
+    // B7 with B6: a reply word unsent during the follow check gets neither
+    // the follow prompt nor the link.
+    if (await replyWordUnsent()) return;
     // A read fallback needs a confirmed follow. Instagram only reports follow
     // status once the person has tapped a button (before that it answers
     // "User consent is required", i.e. null), so failing open here handed the
@@ -2927,6 +2945,10 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     }
   }
 
+  // B7 with B6: and once more right before the link is reserved, claimed and
+  // sent, after every lookup that may have asked Instagram (the name above).
+  if (await replyWordUnsent()) return;
+
   const usage = await reserveWorkspaceDMSend(automation.workspaceId);
   if (!usage.allowed) {
     await prisma.dmLog.upsert({
@@ -2950,6 +2972,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
       // With its reason: a link that waited for the account's pause showed
       // the time of its next try here.
       update: {
+        commentText: tapRowText(job),
         status: "SKIPPED_PLAN_LIMIT",
         errorMessage: `Monthly DM limit reached (${usage.limit})`,
       },
@@ -3012,7 +3035,13 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         status: "SENT",
         dmSentAt: new Date(),
       },
-      update: { status: "SENT", dmSentAt: new Date(), errorMessage: null },
+      // R7 review (R7K1): also on a row an earlier tap or reply word created.
+      update: {
+        commentText: tapRowText(job),
+        status: "SENT",
+        dmSentAt: new Date(),
+        errorMessage: null,
+      },
     });
   } catch (originalError) {
     const error = classifySendError(originalError);
@@ -3085,6 +3114,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         dmDeliveryUnconfirmed: isDeliveryUnconfirmed(error),
       },
       update: {
+        commentText: tapRowText(job),
         status: "FAILED",
         errorMessage,
         dmDeliveryUnconfirmed: isDeliveryUnconfirmed(error),

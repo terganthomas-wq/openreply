@@ -36,6 +36,7 @@ import { POST } from "../app/api/automations/route";
 import { campaignDefaultsFor, createCampaign } from "../lib/campaigns/create";
 import {
   builtInMessageDefaults,
+  parseMessageDefaults,
   type MessageDefaults,
 } from "../lib/campaigns/message-defaults";
 import {
@@ -793,6 +794,25 @@ describe("the reply word and the links as text", () => {
       replyWordEnabled: false,
       replyWords: [],
       replyWordHint: "",
+      linkAsTextEnabled: false,
+    });
+  });
+
+  // R7 review (R7K2/R7L1): such a set as the defaults route stores it after
+  // someone with an English interface saved or reset one section of it: it
+  // is complete then, so nothing fills it again, and its switches are off.
+  it("stay off once such a set was completed in an English interface", async () => {
+    const before = structuredClone(german) as unknown as { campaign: Record<string, unknown> };
+    for (const field of ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"]) {
+      delete before.campaign[field];
+    }
+    const stored = parseMessageDefaults(before, builtInMessageDefaults("en") as MessageDefaults);
+    expect(stored?.campaign).toMatchObject({ replyWords: ["yes"] });
+    mockPrisma.workspace.findUnique.mockResolvedValue({ messageDefaults: stored });
+    mockPrisma.offer.findFirst.mockResolvedValue({ id: "offer_1" });
+
+    expect(await campaignDefaultsFor("workspace_123")).toMatchObject({
+      replyWordEnabled: false,
       linkAsTextEnabled: false,
     });
   });

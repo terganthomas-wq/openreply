@@ -273,9 +273,11 @@ describe("GET", () => {
     expect(portuguese.campaign).toEqual(saved.campaign);
   });
 
-  // B7 (plan S8 amendment A): the same fill. A German reader's new
-  // campaigns open with the reply word off, an English reader's with it on.
-  it("reads defaults saved before the reply word with it from the reader's language", async () => {
+  // B7 (plan S8 amendment A): the same fill for the words and the hint. The
+  // two switches read off in every language (R7 review, R7K2/R7L1): such a
+  // set behaved as both off, and an English reader's next save would store
+  // them on for the whole workspace.
+  it("reads defaults saved before the reply word with its words from the reader's language and both switches off", async () => {
     signIn("OWNER", savedBeforeReplyWord());
 
     expect((await (await GET()).json()).data.defaults).toEqual(saved);
@@ -285,12 +287,39 @@ describe("GET", () => {
     const english = (await (await GET()).json()).data.defaults;
     expect(english.campaign).toEqual({
       ...saved.campaign,
-      replyWordEnabled: true,
+      replyWordEnabled: false,
       replyWords: ["yes"],
       replyWordHint: 'No button? Just reply "YES".',
-      linkAsTextEnabled: true,
+      linkAsTextEnabled: false,
     });
     expectNoWrites();
+  });
+
+  // R7 review (R7K2/R7L1): saving or resetting only the offer texts in an
+  // English interface completes such a set with both switches off, so a
+  // German reader, the editor and the service API still start new
+  // campaigns with them off.
+  it.each([
+    ["a save of the offer texts", () => put({ offer: { cardButtonLabel: "Holen" } })],
+    ["a reset of the offer texts", () => remove("?section=offer")],
+  ])("stores both switches off with %s in an English interface", async (_label, request) => {
+    signIn("ADMIN", savedBeforeReplyWord());
+    mockI18n.mockResolvedValue({ locale: "en" });
+
+    const response = await request();
+
+    expect(response.status).toBe(200);
+    const stored = savedData();
+    expect(stored.campaign).toMatchObject({ replyWordEnabled: false, linkAsTextEnabled: false });
+    // The campaign texts the workspace saved stay as they were.
+    expect(stored.campaign.openingDmMessage).toBe(saved.campaign.openingDmMessage);
+    expect(stored.campaign.publicReplyMessages).toEqual(saved.campaign.publicReplyMessages);
+
+    // A German reader afterwards: off, from the stored set, with no fill.
+    signIn("OWNER", stored);
+    mockI18n.mockResolvedValue({ locale: "de" });
+    const afterwards = (await (await GET()).json()).data.defaults;
+    expect(afterwards.campaign).toMatchObject({ replyWordEnabled: false, linkAsTextEnabled: false });
   });
 
   it("stores defaults saved before the reply word complete with the next save", async () => {

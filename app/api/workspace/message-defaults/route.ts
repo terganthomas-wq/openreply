@@ -104,7 +104,9 @@ async function builtInForRequest() {
  * The saved defaults, or null when there are none this version can read.
  * Defaults saved before a field existed get it from the built-in set of the
  * reader's language, else the empty defaults; only then is the language
- * asked for. Saving or resetting a section then stores them complete.
+ * asked for. The reply word's two switches (B7) read off in every language
+ * (parseMessageDefaults). Saving or resetting a section then stores them
+ * complete.
  */
 async function readSaved(value: unknown): Promise<MessageDefaults | null> {
   if (!lacksLaterDefaults(value)) return parseMessageDefaults(value);

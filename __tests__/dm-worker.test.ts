@@ -5185,7 +5185,8 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
           create: expect.objectContaining({ lastInteractionAt: new Date(TAPPED) }),
         })
       );
-      // The link waits: its row says when it is tried next.
+      // The link waits: its row says when it is tried next, and what
+      // brought it (R7K1).
       expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
         where: {
           automationId: "auto_789",
@@ -5195,6 +5196,7 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
         data: {
           status: "PENDING",
           errorMessage: expect.stringMatching(/^Instagram request limit; next try at 13:1\d UTC$/),
+          commentText: "(button tap)",
         },
       });
       // A copy of the tap runs after the pause, with the tap's time and id.
@@ -5260,6 +5262,7 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
           data: {
             status: "PENDING",
             errorMessage: expect.stringMatching(/^Instagram request limit; next try at 13:2\d UTC$/),
+            commentText: "(button tap)",
           },
         })
       );
@@ -5715,6 +5718,7 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
       expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           update: {
+            commentText: "(button tap)",
             status: "FAILED",
             errorMessage:
               "Instagram request limit: the account was still paused after 12 waits (until 13:10 UTC), so the DM was not sent",
@@ -5740,6 +5744,7 @@ describe("DM Worker — Meta request limits on taps, DM replies and follow-ups",
       expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           update: {
+            commentText: "(button tap)",
             status: "FAILED",
             errorMessage:
               "Instagram request limit: the messaging window closes before the account's pause ends (13:20 UTC), so the DM was not sent",
@@ -8450,6 +8455,148 @@ describe("DM Worker — B7: the reply word and the link as text", () => {
             data: { status: "FAILED", errorMessage: UNSENT_NOT_SENT },
           })
         );
+      });
+
+      // R7 review (R7K4): the clean-up cannot remove a job that runs, so the
+      // job looks at the marker again after it asked Instagram about the
+      // person.
+      describe("while its job runs", () => {
+        const gated = {
+          ...withWord,
+          requireFollow: true,
+          followPromptMessage: "Follow me first",
+          followPromptButtonLabel: "Done",
+        };
+
+        it.each([
+          ["a follower", true],
+          ["a non-follower", false],
+        ])("sends %s neither the follow prompt nor the link when the word is unsent during the follow check", async (_who, follows) => {
+          mockPrisma.automation.findFirst.mockResolvedValue(gated);
+          mockGetUserFollowStatus.mockImplementation(async () => {
+            await unsend();
+            return follows;
+          });
+
+          await expect(
+            getProcessor()(wordTap({ payload: "followcheck:auto_789:open" }))
+          ).resolves.toBeUndefined();
+
+          expect(mockGetUserFollowStatus).toHaveBeenCalledTimes(1);
+          expect(anySends()).toBe(0);
+          expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+          expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+          expect(mockQueueAdd).not.toHaveBeenCalled();
+          expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+          // The job's first run left no waiting link to settle.
+          expect(mockPrisma.dmLog.updateMany).not.toHaveBeenCalled();
+        });
+
+        it("sends no link when the word is unsent while its name is looked up live", async () => {
+          mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+          // No name stored: the job asks Instagram for the handle.
+          mockPrisma.dmLog.findFirst.mockResolvedValue(null);
+          mockGetUserUsername.mockImplementation(async () => {
+            await unsend();
+            return "live_handle";
+          });
+
+          await expect(getProcessor()(wordTap())).resolves.toBeUndefined();
+
+          expect(mockGetUserUsername).toHaveBeenCalledTimes(1);
+          expect(anySends()).toBe(0);
+          expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+          expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+          expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+        });
+
+        it("ends a link that waited for the account's pause with B6's reason when a copy finds the word unsent late", async () => {
+          mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+          mockPrisma.dmLog.findFirst.mockResolvedValue(null);
+          mockGetUserUsername.mockImplementation(async () => {
+            await unsend();
+            return "live_handle";
+          });
+
+          await getProcessor()(wordTap({ pauseRequeue: 1, tapId: WORD_MID }));
+
+          expect(anySends()).toBe(0);
+          expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+            where: { automationId: "auto_789", commentId: "reveal:commenter_999", status: "PENDING" },
+            data: { status: "FAILED", errorMessage: UNSENT_NOT_SENT },
+          });
+        });
+      });
+    });
+
+    // R7 review (R7K1): the person's link row is one per campaign and is
+    // reused for every link, so each write names what brought the latest one.
+    describe("on the person's link row", () => {
+      const ROW = {
+        automationId_commentId: { automationId: "auto_789", commentId: "reveal:commenter_999" },
+      };
+      const buttonTap = () => ({
+        name: "process-postback",
+        data: {
+          instagramAccountId: "ig_456",
+          accountConnectionId: "ig_account_row_1",
+          userId: "commenter_999",
+          payload: "reveal:auto_789:open",
+          mid: "mid_tap",
+        },
+        id: "postback_tap",
+        attemptsMade: 0,
+        timestamp: MESSAGE_TIME,
+      });
+
+      it("names the reply word, also on a row an earlier tap created", async () => {
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: ROW,
+            create: expect.objectContaining({ commentText: "(reply word)", status: "SENT" }),
+            update: expect.objectContaining({ commentText: "(reply word)", status: "SENT" }),
+          })
+        );
+      });
+
+      it("names the tap for a tap's link, also on a row a reply word created", async () => {
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(buttonTap());
+
+        expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: ROW,
+            create: expect.objectContaining({ commentText: "(button tap)", status: "SENT" }),
+            update: expect.objectContaining({ commentText: "(button tap)", status: "SENT" }),
+          })
+        );
+      });
+
+      it("names the reply word on the row of its link that waits for the account's pause", async () => {
+        await redis.set("meta:pause:ig_456", String(NOW + 10 * MINUTE), "PX", 10 * MINUTE);
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(anySends()).toBe(0);
+        expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+          where: {
+            automationId: "auto_789",
+            commentId: "reveal:commenter_999",
+            status: { not: "SENT" },
+          },
+          data: {
+            status: "PENDING",
+            errorMessage: expect.stringMatching(/^Instagram request limit; next try at/),
+            commentText: "(reply word)",
+          },
+        });
       });
     });
 

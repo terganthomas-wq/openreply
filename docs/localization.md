@@ -33,8 +33,11 @@ workspace starts with ([review-login.md](review-login.md)): no follow request
 and no offers, the question filter on, the reply word "yes" and the links as
 text on (Instagram on the web shows no buttons). German has both off, with
 the words "ja" and "ja bitte" and a hint ready. Defaults saved before the
-reply word existed open new campaigns with it as the interface language's
-built-in set has it, and campaigns created through the API with it off. In the other
+reply word existed open new campaigns with the reply word and the links as
+text off in every interface language, as they behaved before; only the words
+and the hint come from the interface language's built-in set. That stays so
+when someone with an English interface saves or resets a part of them, and
+campaigns created through the API get both off as well. In the other
 languages the editor opens blank until an owner or admin uses **Save these
 texts as defaults for new campaigns**. From then on the texts belong to the workspace and stay as they
 are when anyone changes the interface language; **Reset to built-in

@@ -114,7 +114,8 @@ export const campaignDefaultsSchema = z.object({
 });
 
 // The campaign fields added after defaults were first saved (B7): a saved
-// set without them takes them from the fill (parseMessageDefaults).
+// set without them takes the words and the hint from the fill and reads
+// both switches as off (parseMessageDefaults).
 const LATER_CAMPAIGN_FIELDS = [
   "replyWordEnabled",
   "replyWords",
@@ -256,10 +257,16 @@ export function mergeMessageDefaults(
  * or before the reply word (B7), still read: what they lack comes from
  * `fill`, which the defaults route passes as the built-in set of the
  * reader's language (so a German workspace's new offers get the German
- * confirmation and "{name} eingetragen", and its new campaigns the reply
- * word off), else the empty defaults (everything of B7 off, as
- * lib/campaigns/create.ts reads them). Read once more, filled defaults are
- * complete and need no fill.
+ * confirmation and "{name} eingetragen"), else the empty defaults. Read once
+ * more, filled defaults are complete and need no fill.
+ *
+ * The two B7 switches are the exception: a set saved before B7 behaved as
+ * both off, so they read as off whatever the fill, and only the words and
+ * the hint, kept while a switch is off, come from it. Otherwise saving or
+ * resetting one section in an English interface would store the English
+ * set's switches (both on) for the whole workspace, and every new campaign
+ * in any language, and through the service API, would start with them on
+ * (R7 review, R7K2/R7L1).
  */
 export function parseMessageDefaults(
   value: unknown,
@@ -272,10 +279,10 @@ export function parseMessageDefaults(
     ...parsed.data,
     campaign: {
       ...campaign,
-      replyWordEnabled: campaign.replyWordEnabled ?? fill.campaign.replyWordEnabled,
+      replyWordEnabled: campaign.replyWordEnabled ?? false,
       replyWords: campaign.replyWords ?? [...fill.campaign.replyWords],
       replyWordHint: campaign.replyWordHint ?? fill.campaign.replyWordHint,
-      linkAsTextEnabled: campaign.linkAsTextEnabled ?? fill.campaign.linkAsTextEnabled,
+      linkAsTextEnabled: campaign.linkAsTextEnabled ?? false,
     },
     offer: {
       ...offer,

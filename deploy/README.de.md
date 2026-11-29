@@ -1238,9 +1238,14 @@ nach einem Tipp, und keine Kampagne beantwortet die DM über ihre Keywords.
   bis dahin auf anderem Weg (Tipp, Lese-Fallback, DM-Keyword), geht keiner
   mehr raus.
 - Im DM-Protokoll steht beim Link „(Antwortwort)“ statt „(Button-Tipp)“.
+  Die Zeile gibt es pro Person und Kampagne nur einmal, auch wenn die
+  Person den Link öfter bekommt; sie nennt immer, was den letzten Link
+  gebracht hat.
 - Für abgemeldete und pausierte Personen gilt dasselbe wie für einen Tipp
   (Tabelle unter *Weg zu einem Menschen und Stopp-Wort*). Zieht die Person
-  das Wort zurück, geht nichts raus, auch nicht nach einer Pause. Kommt der
+  das Wort zurück, geht nichts raus, auch nicht nach einer Pause. Läuft der
+  Auftrag schon, schaut er nach den Fragen an Instagram (Name, Follow-Check)
+  und direkt vor dem Senden noch einmal nach. Kommt der
   Auftrag erst nach Instagrams 24-Stunden-Fenster dran (etwa nach einem
   Ausfall), fragt das Tool Instagram nichts mehr.
 - Ein Antwortwort darf kein Wort für einen Menschen, kein Stopp- und kein
@@ -1265,9 +1270,11 @@ darf die Link-DM höchstens 640 Zeichen lang werden (jeder Link zählt als
 Hinweis oben für später. Englisch (der Demo-Workspace der App-Prüfung
 startet damit): Antwortwort „yes“ mit „No button? Just reply "YES".“ und
 Link als Text an. Standardtexte, die vor dieser Funktion gespeichert
-wurden, öffnen neue Kampagnen mit den Werten der Oberflächensprache (auf
-Deutsch also aus); über die API erstellte Kampagnen bekommen dann beides
-aus.
+wurden, öffnen neue Kampagnen in jeder Oberflächensprache mit beiden
+Schaltern aus; nur die Wörter und der Hinweis kommen aus der
+Oberflächensprache. Das bleibt so, wenn jemand mit englischer Oberfläche
+einen Teil der Standardtexte speichert oder zurücksetzt, und über die API
+erstellte Kampagnen bekommen ebenfalls beides aus.
 
 **Behoben.** Lehnt Meta die Button-Nachricht ab, geht der Text allein raus.
 Der enthält jetzt immer jeden Link. Vorher fehlte bei einer Link-DM ohne

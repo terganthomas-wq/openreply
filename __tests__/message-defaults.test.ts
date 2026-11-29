@@ -386,7 +386,11 @@ describe("the reply word and the links as text in the defaults", () => {
     });
   });
 
-  it("come from the fill for defaults saved before them, and only those", () => {
+  // R7 review (R7K2/R7L1): the words and the hint come from the fill, the
+  // two switches never do. A set saved before B7 behaved as both off, and
+  // the English fill would otherwise be stored on with the next save of any
+  // section.
+  it("come from the fill for defaults saved before them, and only those; the switches read off whatever the fill", () => {
     expect(lacksLaterDefaults(savedBeforeB7())).toBe(true);
 
     const filledGerman = parseMessageDefaults(savedBeforeB7(), german);
@@ -401,9 +405,20 @@ describe("the reply word and the links as text in the defaults", () => {
     filledGerman!.campaign.replyWords.push("changed");
     expect(german.campaign.replyWords).toEqual(["ja", "ja bitte"]);
 
-    expect(parseMessageDefaults(savedBeforeB7(), english)!.campaign).toMatchObject({
-      replyWordEnabled: true,
+    const filledEnglish = parseMessageDefaults(savedBeforeB7(), english);
+    expect(filledEnglish!.campaign).toMatchObject({
+      replyWordEnabled: false,
       replyWords: ["yes"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: false,
+    });
+    expect(messageDefaultsSchema.safeParse(filledEnglish).success).toBe(true);
+    // A saved set that has the switches keeps them, whatever the fill.
+    const savedOn = structuredClone(german);
+    savedOn.campaign.replyWordEnabled = true;
+    savedOn.campaign.linkAsTextEnabled = true;
+    expect(parseMessageDefaults(savedOn, EMPTY_MESSAGE_DEFAULTS)!.campaign).toMatchObject({
+      replyWordEnabled: true,
       linkAsTextEnabled: true,
     });
     // Without a fill, as lib/campaigns/create.ts reads them: off.

@@ -37,7 +37,9 @@
  * (recordUnansweredTap writes the contact and its time). A reply word's
  * postback job (B7) carries the DM's mid, never its text, and its link row
  * says "(reply word)"; the job and every copy of it check the marker before
- * anything leads to Meta, since only its first one has the id above.
+ * anything leads to Meta, since only its first one has the id above, and
+ * again after asking Instagram about the person and right before the link,
+ * since step 2 cannot remove a job that runs (R7 review, R7K4).
  */
 
 import { createHash } from "node:crypto";
