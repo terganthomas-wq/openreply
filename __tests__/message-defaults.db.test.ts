@@ -178,6 +178,33 @@ describe.skipIf(!databaseUrl)("message defaults on a real Postgres", () => {
     expect((await column(WORKSPACE)).isNull).toBe(true);
   });
 
+  // B7 (plan S8 amendment A): defaults saved before the reply word read with
+  // it from the reader's language, and the next save stores them complete.
+  it("reads defaults saved before the reply word in the reader's language and completes them on the next save", async () => {
+    const before = structuredClone(german) as unknown as { campaign: Record<string, unknown> };
+    for (const field of ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"]) {
+      delete before.campaign[field];
+    }
+    await sql.query(`UPDATE "${schema}"."Workspace" SET "messageDefaults" = $1 WHERE id = $2`, [
+      JSON.stringify(before),
+      WORKSPACE,
+    ]);
+
+    // German: the reply word off, with the German words and hint.
+    expect(await read()).toEqual(german);
+    state.locale = "en";
+    expect((await read())?.campaign).toMatchObject({ replyWordEnabled: true, replyWords: ["yes"] });
+    // Reading wrote nothing.
+    expect((await column(WORKSPACE)).value).toEqual(before);
+
+    state.locale = "de";
+    expect((await save({ campaign: { dmMessage: "Hier 👇" } })).status).toBe(200);
+    expect((await column(WORKSPACE)).value).toEqual({
+      ...german,
+      campaign: { ...german.campaign, dmMessage: "Hier 👇" },
+    });
+  });
+
   it("saves texts field by field and reads them back", async () => {
     const response = await save({
       campaign: {

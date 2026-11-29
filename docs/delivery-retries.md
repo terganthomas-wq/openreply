@@ -27,8 +27,12 @@ the row would have let the next job, the sweep's or a retry, send the DM a
 second time. The public reply follows once the token works again.
 
 A text fallback requires an explicit Meta code 100 template/button rejection.
-If that fallback fails, its own outcome is preserved instead of being replaced
-by the earlier template rejection. Meta button-tap jobs also use the existing
+The text that then goes out alone carries every tracked link with the
+person's token: the first where `{link}` or its address stands, every other
+one, and the first one too when the text has neither, on a line of its own
+(`appendLinkLines`). Before B7 a link DM without `{link}` lost its first link
+here. If that fallback fails, its own outcome is preserved instead of being
+replaced by the earlier template rejection. Meta button-tap jobs also use the existing
 durable postback claim so redelivering the same tap cannot send it again.
 
 Replies to DM keyword triggers take the same durable claim, one per connected

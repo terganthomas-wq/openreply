@@ -46,6 +46,13 @@ import {
   OFFER_DELAY_MESSAGE,
   updateAutomationSchema,
 } from "../lib/campaigns/schema";
+import {
+  LINK_AS_TEXT_LENGTH_RULE_MESSAGE,
+  REPLY_WORD_CONTROL_RULE_MESSAGE,
+  REPLY_WORD_HINT_RULE_MESSAGE,
+  REPLY_WORD_OPENING_RULE_MESSAGE,
+  REPLY_WORDS_RULE_MESSAGE,
+} from "../lib/conversation/reply-word";
 
 const german = builtInMessageDefaults("de") as MessageDefaults;
 
@@ -120,6 +127,11 @@ const expectedRow = {
   offerIds: ["offer_2", "offer_1"],
   // The body leaves it out: the offer starts right after the link.
   offerDelayHours: 0,
+  // B7: off unless the body asks for it.
+  replyWordEnabled: false,
+  replyWords: [],
+  replyWordHint: null,
+  linkAsTextEnabled: false,
   workspaceId: "workspace_123",
   instagramAccountId: "account_123",
   reportShareSlug: expect.any(String),
@@ -579,6 +591,217 @@ describe("the texts a new campaign needs", () => {
 
     expect(parsed.error?.flatten().fieldErrors).toEqual({
       followPromptMessage: [FOLLOW_PROMPT_RULE_MESSAGE],
+    });
+  });
+});
+
+// B7 (Meta submission plan, part B): a typed reply word in place of the
+// opening DM's button, and the link DM's links as text.
+describe("the reply word and the links as text", () => {
+  const minimal = {
+    name: "Guide drop",
+    matchAnyPost: true,
+    keywords: ["GUIDE"],
+    dmMessage: "Here is your guide {link}",
+    trackedDestinationUrl: "https://example.com/guide",
+  };
+  const withWord = {
+    ...minimal,
+    openingDmEnabled: true,
+    openingDmMessage: "Want the guide? Tap the button.",
+    openingDmButtonLabel: "Yes please",
+    replyWordEnabled: true,
+    replyWords: [" yes ", "YES PLEASE"],
+    replyWordHint: '  No button? Just reply "YES".  ',
+  };
+  const fieldErrorsOf = (payload: unknown) =>
+    createAutomationSchema.safeParse(payload).error?.flatten().fieldErrors;
+
+  it("are off unless the body asks, and the row says so", async () => {
+    expect(parse(minimal)).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: [],
+      linkAsTextEnabled: false,
+    });
+
+    await createCampaign("workspace_123", parse(minimal));
+
+    expect(mockPrisma.automation.create.mock.calls[0][0].data).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: [],
+      replyWordHint: null,
+      linkAsTextEnabled: false,
+    });
+  });
+
+  it("stores the words trimmed and the hint, with the links as text", async () => {
+    await createCampaign("workspace_123", parse({ ...withWord, linkAsTextEnabled: true }));
+
+    expect(mockPrisma.automation.create.mock.calls[0][0].data).toMatchObject({
+      replyWordEnabled: true,
+      replyWords: ["yes", "YES PLEASE"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: true,
+    });
+  });
+
+  it("keeps no words or hint for a reply word switched off", async () => {
+    await createCampaign("workspace_123", parse({ ...withWord, replyWordEnabled: false }));
+
+    expect(mockPrisma.automation.create.mock.calls[0][0].data).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: [],
+      replyWordHint: null,
+    });
+  });
+
+  it.each([
+    ["without the opening DM", { openingDmEnabled: false }, { replyWordEnabled: [REPLY_WORD_OPENING_RULE_MESSAGE] }],
+    ["without words", { replyWords: [] }, { replyWords: [REPLY_WORDS_RULE_MESSAGE] }],
+    ["with six words", { replyWords: ["a", "b", "c", "d", "e", "f"] }, { replyWords: [REPLY_WORDS_RULE_MESSAGE] }],
+    ["with a word twice", { replyWords: ["yes", "YES!"] }, { replyWords: [REPLY_WORDS_RULE_MESSAGE] }],
+    ["with a word over 30 characters", { replyWords: ["y".repeat(31)] }, { replyWords: [REPLY_WORDS_RULE_MESSAGE] }],
+    ["with a hint that names no word", { replyWordHint: "Just reply below" }, { replyWordHint: [REPLY_WORD_HINT_RULE_MESSAGE] }],
+    [
+      "with an opening DM and hint too long together",
+      { openingDmMessage: "x".repeat(620) },
+      { replyWordHint: ["Opening DM and hint together are too long (640 characters)"] },
+    ],
+  ])("refuses a reply word %s, naming the field", (_case, change, errors) => {
+    expect(fieldErrorsOf({ ...withWord, ...change })).toEqual(errors);
+  });
+
+  it("takes a hint left empty when the opening DM names the word", () => {
+    expect(
+      createAutomationSchema.safeParse({
+        ...withWord,
+        openingDmMessage: "Want the guide? Tap the button or reply YES.",
+        replyWordHint: "",
+      }).success
+    ).toBe(true);
+  });
+
+  it("refuses links as text that would push a link past the 640 units of a button message", () => {
+    // {link} becomes the first link (80), the second gets a line (81).
+    const words = "x".repeat(640 - 80 - 81 + 1);
+    expect(
+      fieldErrorsOf({
+        ...minimal,
+        dmMessage: `${words}{link}`,
+        secondaryDestinationUrl: "https://example.com/second",
+        linkAsTextEnabled: true,
+      })
+    ).toEqual({ dmMessage: [LINK_AS_TEXT_LENGTH_RULE_MESSAGE] });
+    // One link less, and it fits.
+    expect(
+      createAutomationSchema.safeParse({ ...minimal, dmMessage: `${words}{link}`, linkAsTextEnabled: true })
+        .success
+    ).toBe(true);
+    // Switched off, the same text is fine.
+    expect(
+      createAutomationSchema.safeParse({
+        ...minimal,
+        dmMessage: `${words}{link}`,
+        secondaryDestinationUrl: "https://example.com/second",
+      }).success
+    ).toBe(true);
+  });
+
+  it("refuses a reply word that is a stop word of the workspace, naming it, and stores nothing", async () => {
+    mockPrisma.workspace.findUnique.mockResolvedValue({ id: "workspace_123", conversationControls: null });
+
+    const result = await createCampaign(
+      "workspace_123",
+      parse({ ...withWord, replyWords: ["yes", "Stop!"], replyWordHint: 'Reply "YES".' })
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "A reply word must not be a hand-off, stop or start word: “Stop!”",
+      fieldErrors: { replyWords: [REPLY_WORD_CONTROL_RULE_MESSAGE] },
+    });
+    expect(mockPrisma.automation.create).not.toHaveBeenCalled();
+    expect(mockPrisma.workspace.findUnique).toHaveBeenCalledWith({
+      where: { id: "workspace_123" },
+      select: { id: true, conversationControls: true },
+    });
+  });
+
+  it("answers that refusal in the dashboard's create route with the field", async () => {
+    mockPrisma.workspace.findUnique.mockResolvedValue({ id: "workspace_123", conversationControls: null });
+
+    const response = await POST(
+      postRequest({ ...withWord, instagramAccountId: "account_123", replyWords: ["mensch"], replyWordHint: "Reply mensch" })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      success: false,
+      error: "A reply word must not be a hand-off, stop or start word: “mensch”",
+      details: { formErrors: [], fieldErrors: { replyWords: [REPLY_WORD_CONTROL_RULE_MESSAGE] } },
+    });
+  });
+
+  it("follows the words the workspace saved: a built-in start word it replaced is a reply word again", async () => {
+    const saved = {
+      version: 1,
+      handoff: { phrases: ["mensch"], confirmation: "", tag: "", pauseHours: 72 },
+      stop: { phrases: ["stopp"], confirmation: "", tag: "" },
+      start: { phrases: ["weiter"], confirmation: "" },
+      ownerReply: { mode: "observe", pauseHours: 6 },
+    };
+    mockPrisma.workspace.findUnique.mockResolvedValue({ id: "workspace_123", conversationControls: saved });
+
+    const result = await createCampaign(
+      "workspace_123",
+      parse({ ...withWord, replyWords: ["start"], replyWordHint: "Reply START" })
+    );
+
+    expect(result.ok).toBe(true);
+  });
+
+  it("are among a minimal create's defaults only where their rules hold", async () => {
+    // The English set switches the reply word on (plan S8 amendment A).
+    const english = builtInMessageDefaults("en") as MessageDefaults;
+    mockPrisma.workspace.findUnique.mockResolvedValue({ messageDefaults: english });
+    expect(await campaignDefaultsFor("workspace_123")).toMatchObject({
+      replyWordEnabled: true,
+      replyWords: ["yes"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: true,
+    });
+
+    // Saved with the opening DM off: the reply word goes off with it, so a
+    // minimal create still passes.
+    const saved = { ...english, campaign: { ...english.campaign, openingDmEnabled: false } };
+    mockPrisma.workspace.findUnique.mockResolvedValue({ messageDefaults: saved });
+    const defaults = await campaignDefaultsFor("workspace_123");
+    expect(defaults).toMatchObject({ replyWordEnabled: false });
+    expect(createAutomationSchema.strict().safeParse({ ...defaults, ...minimal }).success).toBe(true);
+  });
+
+  it("read as off from defaults saved before B7, with no fill whatever the language", async () => {
+    const before = structuredClone(german) as unknown as { campaign: Record<string, unknown> };
+    for (const field of ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"]) {
+      delete before.campaign[field];
+    }
+    mockPrisma.workspace.findUnique.mockResolvedValue({ messageDefaults: before });
+    mockPrisma.offer.findFirst.mockResolvedValue({ id: "offer_1" });
+
+    expect(await campaignDefaultsFor("workspace_123")).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: [],
+      replyWordHint: "",
+      linkAsTextEnabled: false,
+    });
+  });
+
+  it("are updated field by field, without defaults", () => {
+    expect(updateAutomationSchema.parse({ isActive: false })).toEqual({ isActive: false });
+    expect(updateAutomationSchema.parse({ replyWords: [" ja "], replyWordHint: " Schreib JA " })).toEqual({
+      replyWords: ["ja"],
+      replyWordHint: "Schreib JA",
     });
   });
 });

@@ -22,6 +22,12 @@ import {
   offerRuleViolated,
   type CreateAutomationInput,
 } from "@/lib/campaigns/schema";
+import {
+  REPLY_WORD_CONTROL_RULE_MESSAGE,
+  replyWordControlCollision,
+  replyWordControlMessage,
+  replyWordIssue,
+} from "@/lib/conversation/reply-word";
 import { resolveLocale } from "@/lib/i18n";
 import { generateReportShareSlug } from "@/lib/reports/share";
 
@@ -122,6 +128,12 @@ export function newCampaignData(
     offerIds: uniqueOfferIds(data.offerIds),
     // 0 unless the body asks for the late start (the schema's default).
     offerDelayHours: data.offerDelayHours,
+    // B7: off unless asked for; the words and the hint only with the switch,
+    // which the schema allows only with the opening DM.
+    replyWordEnabled: data.replyWordEnabled,
+    replyWords: data.replyWordEnabled ? data.replyWords : [],
+    replyWordHint: data.replyWordEnabled ? data.replyWordHint || null : null,
+    linkAsTextEnabled: data.linkAsTextEnabled,
     workspaceId,
     instagramAccountId,
     reportShareSlug: generateReportShareSlug(),
@@ -138,13 +150,36 @@ export type CreatedCampaign = Prisma.AutomationGetPayload<{
 
 /**
  * Why a campaign was not stored, with the status the routes answer. Each
- * caller puts it into its own envelope; the texts are the dashboard's.
+ * caller puts it into its own envelope; the texts are the dashboard's. A
+ * refused field comes as zod's flatten() would name it, for the editor.
  */
 export type CreateCampaignFailure = {
   ok: false;
   status: 400 | 404;
   error: string;
+  fieldErrors?: Record<string, string[]>;
 };
+
+/**
+ * B7: a reply word that is also one of the workspace's hand-off, stop or
+ * start words (its saved lists, else the built-in ones), as a refusal that
+ * names the word, or null. The control word would always win, so the
+ * campaign would never get that word.
+ */
+export function replyWordCollisionFailure(
+  campaign: { replyWordEnabled?: boolean | null; replyWords?: readonly string[] | null },
+  conversationControls: unknown
+): CreateCampaignFailure | null {
+  if (!campaign.replyWordEnabled) return null;
+  const word = replyWordControlCollision(campaign.replyWords ?? [], conversationControls);
+  if (word === null) return null;
+  return {
+    ok: false,
+    status: 400,
+    error: replyWordControlMessage(word),
+    fieldErrors: { replyWords: [REPLY_WORD_CONTROL_RULE_MESSAGE] },
+  };
+}
 
 export type CreateCampaignResult =
   | { ok: true; campaign: CreatedCampaign }
@@ -155,7 +190,8 @@ export type CreateCampaignResult =
  * names, else the workspace's most recently connected one; its custom offer
  * order checked against the workspace's offers; the row from newCampaignData.
  * The checks run together and the first failure in this order is answered:
- * no workspace, no account, an unknown offer.
+ * no workspace, no account, an unknown offer, a reply word that is a
+ * control word of the workspace (B7).
  */
 export async function createCampaign(
   workspaceId: string,
@@ -169,7 +205,8 @@ export async function createCampaign(
   const [workspace, instagramAccount, offersKnown] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { id: true },
+      // B5's words, for the reply word's check (B7).
+      select: { id: true, conversationControls: true },
     }),
     // Only the id is needed, never the account's token.
     requestedAccountId
@@ -196,6 +233,8 @@ export async function createCampaign(
     };
   }
   if (!offersKnown) return { ok: false, status: 400, error: "Unknown offer" };
+  const collision = replyWordCollisionFailure(data, workspace.conversationControls);
+  if (collision) return collision;
 
   const campaign = await prisma.automation.create({
     data: newCampaignData(data, {
@@ -251,10 +290,13 @@ async function workspaceMessageDefaults(
  * the workspace has an active offer (until then the campaign has nothing to
  * offer), and only with the opening DM the defaults bring along (R11). The
  * defaults do not enforce that rule themselves, so without this a minimal
- * create would fail on defaults that switch the opening DM off. When the
- * offer starts is not among the defaults: as in the editor, a new campaign
- * starts it right after the link (offerDelayHours 0, the schema's default)
- * unless the body asks for the late start.
+ * create would fail on defaults that switch the opening DM off. The reply
+ * word (B7) is switched on the same way only where its rules hold for the
+ * defaults' own opening DM. When the offer starts is not among the
+ * defaults: as in the editor, a new campaign starts it right after the link
+ * (offerDelayHours 0, the schema's default) unless the body asks for the
+ * late start. Saved defaults from before B7 read with the reply word and
+ * the links as text off (no fill here, whatever the language).
  */
 export async function campaignDefaultsFor(
   workspaceId: string
@@ -262,6 +304,9 @@ export async function campaignDefaultsFor(
   const defaults = await workspaceMessageDefaults(workspaceId);
   if (!defaults) return {};
   const campaign = { ...defaults.campaign };
+  if (campaign.replyWordEnabled && replyWordIssue(campaign)) {
+    campaign.replyWordEnabled = false;
+  }
   if (campaign.offersEnabled) {
     if (offerRuleViolated(campaign)) {
       campaign.offersEnabled = false;

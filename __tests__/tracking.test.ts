@@ -8,6 +8,7 @@ import {
 } from "../lib/tracking/analytics";
 import { hashRecipientId, parseRecipientToken } from "../lib/tracking/server";
 import {
+  appendLinkLines,
   buildOfferUrl,
   buildTrackedUrl,
   extractFirstUrl,
@@ -84,6 +85,46 @@ describe("tracked link messages", () => {
   it("builds redirect URLs from a base URL", () => {
     expect(buildTrackedUrl("abc123", "https://manychat-alternative.com/")).toBe(
       "https://manychat-alternative.com/r/abc123"
+    );
+  });
+});
+
+describe("appendLinkLines (B7)", () => {
+  const base = "https://dm.example.test";
+  const links = [
+    { slug: "abc123", destinationUrl: "https://example.com/guide" },
+    { slug: "def456", destinationUrl: "https://example.com/second" },
+  ];
+
+  it("adds every tracked link the text lacks on a line of its own, in button order, with the token", () => {
+    expect(appendLinkLines("Grab it below", links, "tok", base)).toBe(
+      "Grab it below\nhttps://dm.example.test/r/abc123?r=tok\nhttps://dm.example.test/r/def456?r=tok"
+    );
+  });
+
+  it("adds no link that is in the text already, and none twice", () => {
+    const text = renderMessageWithTracking({
+      message: "Here {link} is your guide",
+      trackedLinks: links,
+      baseUrl: base,
+      recipientToken: "tok",
+    });
+    expect(appendLinkLines(text, links, "tok", base)).toBe(
+      "Here https://dm.example.test/r/abc123?r=tok is your guide\nhttps://dm.example.test/r/def456?r=tok"
+    );
+    expect(appendLinkLines("x", [links[0], links[0]], "tok", base)).toBe(
+      "x\nhttps://dm.example.test/r/abc123?r=tok"
+    );
+  });
+
+  it("keeps the text as it is without links, and is only the links without a text", () => {
+    expect(appendLinkLines("Hallo  ", [], "tok", base)).toBe("Hallo  ");
+    expect(appendLinkLines("Hallo", undefined)).toBe("Hallo");
+    expect(appendLinkLines("  \n", links.slice(0, 1), "tok", base)).toBe(
+      "https://dm.example.test/r/abc123?r=tok"
+    );
+    expect(appendLinkLines("Hallo\n\n", links.slice(0, 1), undefined, base)).toBe(
+      "Hallo\nhttps://dm.example.test/r/abc123"
     );
   });
 });

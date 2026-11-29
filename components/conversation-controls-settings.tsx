@@ -40,7 +40,9 @@ interface Loaded {
   workerReady: boolean;
 }
 
-type Issue = ControlsIssue | { code: "collision"; phrase: string; campaign: string };
+type Issue =
+  | ControlsIssue
+  | { code: "collision" | "reply_word_collision"; phrase: string; campaign: string };
 
 const FIELD =
   "w-full rounded border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-accent/40 disabled:opacity-60";
@@ -67,6 +69,11 @@ export function issueText(issue: Issue | null, { t }: Pick<I18n, "t">): string {
       return t("The pause after your own reply is 1 to 168 hours.");
     case "collision":
       return t("“{phrase}” is also a keyword of the campaign “{campaign}”.", {
+        phrase: issue.phrase,
+        campaign: issue.campaign,
+      });
+    case "reply_word_collision":
+      return t("“{phrase}” is also a reply word of the campaign “{campaign}”.", {
         phrase: issue.phrase,
         campaign: issue.campaign,
       });

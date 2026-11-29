@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import StatCard from "@/components/stat-card";
 import StatusBadge from "@/components/status-badge";
+import { logRowText } from "@/lib/conversation/reply-word";
 
 interface DashboardStats {
   userName: string | null;
@@ -201,7 +202,7 @@ export default function DashboardPage() {
                         {t("Message unsent")}
                       </span>
                     ) : (
-                      log.commentText
+                      logRowText(log.commentText, t)
                     )}
                   </p>
                 </div>

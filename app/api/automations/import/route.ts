@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/client";
 import {
   newCampaignData,
   offersExist,
+  replyWordCollisionFailure,
   uniqueOfferIds,
 } from "@/lib/campaigns/create";
 import { createAutomationSchema } from "@/lib/campaigns/schema";
@@ -106,6 +107,24 @@ export async function POST(request: NextRequest) {
   const campaigns = rows.flatMap(({ row, postId, result }) =>
     result.success ? [{ row, postId, data: result.data }] : []
   );
+  // B7: a reply word that is one of the workspace's hand-off, stop or start
+  // words (B5) is refused for its row, as the create route refuses it.
+  const collidingRows = campaigns.flatMap(({ row, data }) => {
+    if (!data.replyWordEnabled) return [];
+    const collision = replyWordCollisionFailure(
+      data,
+      context.workspace.conversationControls
+    );
+    return collision
+      ? [{ row, formErrors: [collision.error], fieldErrors: collision.fieldErrors ?? {} }]
+      : [];
+  });
+  if (collidingRows.length > 0) {
+    return NextResponse.json(
+      { success: false, error: "Invalid import data", details: collidingRows },
+      { status: 400 }
+    );
+  }
 
   const account = await getWorkspaceInstagramAccount(
     context.workspaceId,

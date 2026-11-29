@@ -34,7 +34,10 @@
  * Nothing else on these paths holds a DM's content. The contact and its last
  * interaction hold none; the job that records the sender of a DM without
  * text (process-dm-sender) carries ids only, and so does a button tap
- * (recordUnansweredTap writes the contact and its time).
+ * (recordUnansweredTap writes the contact and its time). A reply word's
+ * postback job (B7) carries the DM's mid, never its text, and its link row
+ * says "(reply word)"; the job and every copy of it check the marker before
+ * anything leads to Meta, since only its first one has the id above.
  */
 
 import { createHash } from "node:crypto";
@@ -114,6 +117,14 @@ export function messageJobId(instagramAccountId: string, mid: string): string {
 }
 
 /**
+ * The id of the postback job that answers the DM `mid` as a reply word (B7,
+ * lib/conversation/reply-word-messages.ts), in the same alphabet.
+ */
+export function replyWordJobId(instagramAccountId: string, mid: string): string {
+  return `replyword_${instagramAccountId}_${Buffer.from(mid).toString("base64url")}`;
+}
+
+/**
  * Every job that may still answer the DM `mid`: its own, its copies for an
  * account pause (holdMessageForPause in lib/queue/dm-worker.ts; at most
  * MAX_PAUSE_REQUEUES), its copies for the person's pause (B5,
@@ -129,7 +140,7 @@ export function unsentJobIds(
     base,
     copies: Array.from({ length: MAX_PAUSE_REQUEUES }, (_, i) => `${base}_pause_${i + 1}`),
     held: Array.from({ length: MAX_CONTACT_HOLDS }, (_, i) => `${base}_held_${i + 1}`),
-    replyWord: `replyword_${instagramAccountId}_${Buffer.from(mid).toString("base64url")}`,
+    replyWord: replyWordJobId(instagramAccountId, mid),
   };
 }
 

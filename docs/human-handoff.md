@@ -108,7 +108,7 @@ stop, the opt-out record. Clean-up only spares jobs; the check decides.
 
 | Send | stopped | paused `OWNER_REPLIED` | paused `HUMAN_REQUESTED` or `OWNER_PAUSED` |
 | --- | --- | --- | --- |
-| A direct answer to the person's own action: keyword comment (webhook, sweep, catch-up, sent by hand), the opening DM's button, the follow check and its re-check, a DM keyword, an A2 lost tap, the offer's "yes" with its confirmations and card, the sign-up confirmation | not sent | sent | held while the window allows, otherwise not sent |
+| A direct answer to the person's own action: keyword comment (webhook, sweep, catch-up, sent by hand), the opening DM's button or its reply word (B7), the follow check and its re-check, a DM keyword, an A2 lost tap, the offer's "yes" with its confirmations and card, the sign-up confirmation | not sent | sent | held while the window allows, otherwise not sent |
 | Started by the app: the offer's start (also the 22-hour late start), its pitch messages and reminder, a campaign's follow-up, the read fallback | not sent | held | held |
 
 **Held:** the window is Instagram's 24 hours from the person's last tap or DM
@@ -309,8 +309,10 @@ lists; confirmations at most 1,000 characters, tags at most 100; the
 hand-off pause 1 to 720 hours or until resumed, the pause after a reply by
 hand 1 to 168 hours. The card opens with the mode in effect: "Only log, do
 not pause yet" while nothing is saved, so saving only the texts keeps it. A word that is a whole
-keyword of a campaign with the DM trigger on is refused with the campaign's
-name (that campaign would never get the DM). An empty confirmation sends
+keyword of a campaign with the DM trigger on, or a reply word of a campaign
+with the reply word on (B7), is refused with the campaign's name (that
+campaign would never get the DM); a campaign's reply word that is one of
+these words is refused the other way round. An empty confirmation sends
 nothing; an empty tag adds none.
 
 ## Rollout and rollback

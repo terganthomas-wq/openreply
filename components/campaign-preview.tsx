@@ -10,6 +10,7 @@ import {
   OFFER_LATE_START_HOURS,
   offerStartsLate,
 } from "@/lib/offers/schedule";
+import { withReplyWordHint } from "@/lib/conversation/reply-word";
 import { renderMessageWithoutLink } from "@/lib/tracking/message";
 
 
@@ -50,12 +51,17 @@ interface CampaignPreviewProps {
   openingDmEnabled: boolean;
   openingDmMessage: string;
   openingDmButtonLabel: string;
+  // B7: the hint below the opening DM's text while the reply word is on.
+  openingDmHint?: string;
   revealMessage: string;
   hasLink: boolean;
   linkButtonLabel: string;
   linkUrl?: string;
   hasSecondLink: boolean;
   secondLinkButtonLabel: string;
+  secondLinkUrl?: string;
+  // B7: the link DM shows its links as text too.
+  linkAsText?: boolean;
   requireFollow: boolean;
   followPromptMessage: string;
   followPromptButtonLabel: string;
@@ -380,11 +386,14 @@ function DmScreen({
   openingDmEnabled,
   openingDmMessage,
   openingDmButtonLabel,
+  openingDmHint = "",
   revealMessage,
   hasLink,
   linkButtonLabel,
   hasSecondLink,
   secondLinkButtonLabel,
+  secondLinkUrl,
+  linkAsText = false,
   requireFollow,
   followPromptMessage,
   followPromptButtonLabel,
@@ -403,12 +412,15 @@ function DmScreen({
   openingDmEnabled: boolean;
   openingDmMessage: string;
   openingDmButtonLabel: string;
+  openingDmHint?: string;
   revealMessage: string;
   hasLink: boolean;
   linkButtonLabel: string;
   linkUrl?: string;
   hasSecondLink: boolean;
   secondLinkButtonLabel: string;
+  secondLinkUrl?: string;
+  linkAsText?: boolean;
   requireFollow: boolean;
   followPromptMessage: string;
   followPromptButtonLabel: string;
@@ -482,7 +494,16 @@ function DmScreen({
             <div className="flex items-end gap-2">
               <Avatar url={avatarUrl} size={24} />
               <div className="max-w-[80%] overflow-hidden rounded-2xl rounded-bl-md bg-zinc-800">
-                <p className="whitespace-pre-wrap px-3 py-2 text-sm">{openingDmMessage || t("Your opening message…")}</p>
+                {/* With the reply word on, the hint below the text, as
+                    the worker sends it (B7). */}
+                <p className="whitespace-pre-wrap px-3 py-2 text-sm">
+                  {withReplyWordHint(
+                    openingDmMessage || t("Your opening message…"),
+                    openingDmHint.trim()
+                      ? renderMessageWithoutLink({ message: openingDmHint, commenterName: SAMPLE_USER })
+                      : ""
+                  )}
+                </p>
                 <div className="mx-1.5 mb-1.5 rounded-xl bg-zinc-700 px-4 py-1.5 text-center text-sm font-medium text-white">
                   {openingDmButtonLabel || t("Button label")}
                 </div>
@@ -540,10 +561,20 @@ function DmScreen({
         {(() => {
           const resolved = revealMessage.replace(/\{username\}/g, SAMPLE_USER);
           const hasToken = resolved.includes("{link}");
-          const showCard = hasLink && hasToken;
+          // With the links as text (B7) the text keeps the link where
+          // {link} stands and shows every other link on a line of its own;
+          // the buttons stay.
+          const linksAsText = linkAsText && hasLink;
+          const showCard = hasLink && (hasToken || linksAsText);
           const bodyText = showCard
             ? resolved.replace(/\s*\{link\}\s*/g, " ").trim()
             : resolved;
+          const linkLines = linksAsText
+            ? [
+                ...(hasToken ? [] : [linkUrl || t("your link")]),
+                ...(hasSecondLink ? [secondLinkUrl || t("your link")] : []),
+              ]
+            : [];
           return (
             <div className="flex items-end gap-2">
               <Avatar url={avatarUrl} size={24} />
@@ -553,9 +584,17 @@ function DmScreen({
                 <p className="whitespace-pre-wrap px-3 py-2 text-sm">
                   {!revealMessage
                     ? t("Write a message")
-                    : showCard
-                      ? bodyText || LINK_TEXT_FALLBACK
-                      : renderMessage(revealMessage, hasLink, linkUrl, t("your link"))}
+                    : linksAsText
+                      ? renderMessage(revealMessage, hasLink, linkUrl, t("your link"))
+                      : showCard
+                        ? bodyText || LINK_TEXT_FALLBACK
+                        : renderMessage(revealMessage, hasLink, linkUrl, t("your link"))}
+                  {revealMessage &&
+                    linkLines.map((line, i) => (
+                      <span key={i} className="block break-all text-sky-400 underline">
+                        {line}
+                      </span>
+                    ))}
                 </p>
                 {showCard && (
                   <>
@@ -647,11 +686,14 @@ export default function CampaignPreview(props: CampaignPreviewProps) {
             openingDmEnabled={props.openingDmEnabled}
             openingDmMessage={props.openingDmMessage}
             openingDmButtonLabel={props.openingDmButtonLabel}
+            openingDmHint={props.openingDmHint}
             revealMessage={props.revealMessage}
             hasLink={props.hasLink}
             linkButtonLabel={props.linkButtonLabel}
             hasSecondLink={props.hasSecondLink}
             secondLinkButtonLabel={props.secondLinkButtonLabel}
+            secondLinkUrl={props.secondLinkUrl}
+            linkAsText={props.linkAsText}
             requireFollow={props.requireFollow}
             followPromptMessage={props.followPromptMessage}
             followPromptButtonLabel={props.followPromptButtonLabel}
@@ -678,6 +720,8 @@ export default function CampaignPreview(props: CampaignPreviewProps) {
             linkButtonLabel={props.linkButtonLabel}
             hasSecondLink={props.hasSecondLink}
             secondLinkButtonLabel={props.secondLinkButtonLabel}
+            secondLinkUrl={props.secondLinkUrl}
+            linkAsText={props.linkAsText}
             requireFollow={props.requireFollow}
             followPromptMessage={props.followPromptMessage}
             followPromptButtonLabel={props.followPromptButtonLabel}

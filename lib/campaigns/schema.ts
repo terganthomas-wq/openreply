@@ -6,6 +6,13 @@
 
 import { z } from "zod";
 import {
+  LINK_AS_TEXT_LENGTH_RULE_MESSAGE,
+  linkAsTextTooLong,
+  REPLY_WORD_HINT_MAX,
+  replyWordIssue,
+  replyWordIssueMessage,
+} from "@/lib/conversation/reply-word";
+import {
   OFFER_DELAY_HOURS,
   OFFER_LATE_START_HOURS,
 } from "@/lib/offers/schedule";
@@ -109,6 +116,21 @@ export function isWebLink(value: string): boolean {
   return webLink.safeParse(value).success;
 }
 
+// B7: the reply words and the hint. The shape only bounds the request; the
+// rules across fields (replyWordIssue, lib/conversation/reply-word.ts) say
+// what is wrong. The hint goes out as part of the opening DM's text, which
+// Instagram counts in UTF-16 units.
+const replyWordList = z.array(z.string().trim().max(100)).max(20);
+const replyWordHint = z.string().trim().pipe(utf16Max(REPLY_WORD_HINT_MAX));
+
+/** How many tracked links a create body brings: the link, the second link. */
+export function bodyLinkCount(body: {
+  trackedDestinationUrl?: string | null;
+  secondaryDestinationUrl?: string | null;
+}): number {
+  return (body.trackedDestinationUrl ? 1 : 0) + (body.secondaryDestinationUrl ? 1 : 0);
+}
+
 export const createAutomationSchema = z
   .object({
     name: z.string().min(1).max(100),
@@ -170,6 +192,13 @@ export const createAutomationSchema = z
     offerIds: offerIdList.optional().default([]),
     // Right after the link unless the campaign asks for the late start.
     offerDelayHours: offerDelayHours.optional().default(0),
+    // B7: a typed word in place of the opening DM's button, for Instagram on
+    // the web, and the link DM's links in its text as well. Off unless the
+    // body asks for them.
+    replyWordEnabled: z.boolean().optional().default(false),
+    replyWords: replyWordList.optional().default([]),
+    replyWordHint: replyWordHint.optional().nullable(),
+    linkAsTextEnabled: z.boolean().optional().default(false),
   })
   // A campaign must target a specific post, any post, or the next reel.
   .refine(
@@ -201,6 +230,21 @@ export const createAutomationSchema = z
     }
     if (linkTextMissing(d.dmMessage)) {
       ctx.addIssue({ code: "custom", message: LINK_TEXT_RULE_MESSAGE, path: ["dmMessage"] });
+    }
+  })
+  // B7: the reply word needs the opening DM, valid words and a hint that
+  // fits; the links as text must leave every link whole.
+  .superRefine((d, ctx) => {
+    const issue = replyWordIssue(d);
+    if (issue) {
+      ctx.addIssue({ code: "custom", message: replyWordIssueMessage(issue), path: [issue.field] });
+    }
+    if (linkAsTextTooLong(d, bodyLinkCount(d))) {
+      ctx.addIssue({
+        code: "custom",
+        message: LINK_AS_TEXT_LENGTH_RULE_MESSAGE,
+        path: ["dmMessage"],
+      });
     }
   });
 
@@ -259,4 +303,9 @@ export const updateAutomationSchema = z.object({
   // A change applies to links delivered from then on: late starts already
   // queued keep their time.
   offerDelayHours: offerDelayHours.optional(),
+  // B7. The route checks the reply word's rules on the merged campaign.
+  replyWordEnabled: z.boolean().optional(),
+  replyWords: replyWordList.optional(),
+  replyWordHint: replyWordHint.optional().nullable(),
+  linkAsTextEnabled: z.boolean().optional(),
 });

@@ -324,8 +324,8 @@ export function matchControlWord(
 /**
  * A word that is also a whole keyword of a campaign with the DM trigger on,
  * which the route refuses (the campaign would never get that DM): the first
- * such word and the campaign, or null. From B7 on the campaigns' reply words
- * count as well.
+ * such word and the campaign, or null. The route asks the same of the
+ * campaigns' reply words (B7), passed as their keywords.
  */
 export function controlsCollision(
   controls: ConversationControls,

@@ -11,8 +11,9 @@
  *
  * PUT — owners and admins: the whole set, validated (lists of 1 to 20 words,
  * no word in two lists, the lengths and hours of controls.ts), also refused
- * (400) when a word is a whole keyword of a campaign with the DM trigger on,
- * naming the campaign. Saves it and answers as GET does.
+ * (400) when a word is a whole keyword of a campaign with the DM trigger on
+ * or a reply word of a campaign with the reply word on (B7), naming the
+ * campaign. Saves it and answers as GET does.
  *
  * Nothing here calls Meta or the worker; the worker reads the saved set with
  * every DM.
@@ -105,6 +106,29 @@ export async function PUT(request: NextRequest) {
   if (collision) {
     return fail(400, "A word is also a campaign's keyword", {
       issue: { code: "collision", phrase: collision.phrase, campaign: collision.campaign },
+    });
+  }
+  // B7: nor one of a campaign's reply words: the control word would win, and
+  // the campaign would never get that word.
+  const replyWordCampaigns = await prisma.automation.findMany({
+    where: { workspaceId: context.workspaceId, replyWordEnabled: true },
+    select: { name: true, replyWords: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const replyWordCollision = controlsCollision(
+    result.value,
+    replyWordCampaigns.map((campaign) => ({
+      name: campaign.name,
+      keywords: campaign.replyWords ?? [],
+    }))
+  );
+  if (replyWordCollision) {
+    return fail(400, "A word is also a campaign's reply word", {
+      issue: {
+        code: "reply_word_collision",
+        phrase: replyWordCollision.phrase,
+        campaign: replyWordCollision.campaign,
+      },
     });
   }
 

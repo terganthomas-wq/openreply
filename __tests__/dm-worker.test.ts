@@ -207,15 +207,19 @@ vi.mock("@/lib/instagram/connection-catch-up", () => ({
 // So has the search for lost taps after a messaging silence
 // (lost-tap-search.test.ts, lost-tap-records.test.ts): here only that the
 // worker hands it its job, and what a lost tap's job does with its answer.
-const { mockRunLostTapSearch, mockLostTapAnswered } = vi.hoisted(() => ({
+const { mockRunLostTapSearch, mockLostTapAnswered, mockLinkSentSince } = vi.hoisted(() => ({
   mockRunLostTapSearch: vi.fn(),
   mockLostTapAnswered: vi.fn(),
+  // B7: whether the campaign's link reached the person since a time
+  // (reply-word.db.test.ts runs it on real rows).
+  mockLinkSentSince: vi.fn(),
 }));
 vi.mock("@/lib/instagram/lost-tap-search", () => ({
   runLostTapSearch: mockRunLostTapSearch,
 }));
 vi.mock("@/lib/instagram/lost-tap-records", () => ({
   lostTapAnswered: mockLostTapAnswered,
+  linkSentSince: mockLinkSentSince,
 }));
 
 vi.mock("bullmq", () => {
@@ -241,7 +245,7 @@ import { afterLinkDelivered } from "../lib/queue/after-delivery";
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
-import { unsentMarkerKey } from "../lib/conversation/unsent";
+import { UNSENT_NOT_SENT, unsentMarkerKey } from "../lib/conversation/unsent";
 import {
   BLOCKED_PAUSED_MESSAGE,
   BLOCKED_STOPPED_MESSAGE,
@@ -7935,6 +7939,678 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
         data: { automationPausedUntil: new Date(NOW - 90_000 + 6 * HOUR), automationPauseReason: "OWNER_REPLIED" },
       });
       expect(events("owner-reply-pause")).toHaveLength(1);
+    });
+  });
+});
+
+// ─── B7: the reply word and the link as text ────────────────────────────────
+
+describe("DM Worker — B7: the reply word and the link as text", () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const NOW = Date.parse("2026-11-28T12:00:00.000Z");
+  const MESSAGE_TIME = NOW - 2000;
+  const OPENING_AT = NOW - 30 * MINUTE;
+  const WORD_MID = "mid:word/1";
+  const WORD_JOB_ID = `replyword_ig_456_${Buffer.from(WORD_MID).toString("base64url")}`;
+  const link = { slug: "abc123", label: "Primary campaign link", destinationUrl: "https://example.com/guide" };
+  const second = { slug: "def456", label: "Second", destinationUrl: "https://example.com/second" };
+  const TOKEN = hashRecipientId("commenter_999");
+  const urlOf = (slug: string) => `http://localhost:3000/r/${slug}?r=${TOKEN}`;
+  const sha = (parts: unknown[]) =>
+    createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+
+  // A campaign with the opening DM and the reply word on.
+  const withWord = {
+    ...mockAutomation,
+    dmMessage: "Here is your guide {link}",
+    openingDmEnabled: true,
+    openingDmMessage: "Hey {username}, want the guide?",
+    openingDmButtonLabel: "Yes please",
+    requireFollow: false,
+    replyWordEnabled: true,
+    replyWords: ["JA", "ja bitte"],
+    replyWordHint: 'No button? Just reply "JA", {username}.',
+    linkAsTextEnabled: false,
+    trackedLinks: [link],
+  };
+  // A campaign that answers DMs by its keywords (any DM matches here).
+  const keywordCampaign = {
+    ...mockAutomation,
+    dmTriggerEnabled: true,
+    requireFollow: false,
+  };
+
+  type OpeningRow = {
+    automationId?: string;
+    dmSentAt?: Date | null;
+    updatedAt?: Date;
+    automation?: Record<string, unknown>;
+  };
+  // The person's comment rows as the reply word's lookup reads them.
+  function openingRows(...rows: OpeningRow[]) {
+    mockPrisma.dmLog.findMany.mockResolvedValue(
+      rows.map((row) => ({
+        automationId: row.automationId ?? "auto_789",
+        dmSentAt: row.dmSentAt === undefined ? new Date(OPENING_AT) : row.dmSentAt,
+        updatedAt: row.updatedAt ?? new Date(OPENING_AT),
+        automation: {
+          replyWordEnabled: true,
+          replyWords: ["JA", "ja bitte"],
+          requireFollow: false,
+          ...row.automation,
+        },
+      }))
+    );
+  }
+
+  function word(text = "Ja!", data: Record<string, unknown> = {}) {
+    return {
+      name: "process-message",
+      data: {
+        instagramAccountId: "ig_456",
+        accountConnectionId: "ig_account_row_1",
+        messageId: WORD_MID,
+        messageText: text,
+        senderId: "commenter_999",
+        ...data,
+      },
+      id: "message_job_word",
+      attemptsMade: 0,
+      timestamp: MESSAGE_TIME,
+    };
+  }
+
+  // The postback job a reply word queues, as it runs.
+  function wordTap(data: Record<string, unknown> = {}) {
+    return {
+      name: "process-postback",
+      data: {
+        instagramAccountId: "ig_456",
+        accountConnectionId: "ig_account_row_1",
+        userId: "commenter_999",
+        payload: "reveal:auto_789:open",
+        mid: WORD_MID,
+        tappedAt: MESSAGE_TIME,
+        replyWord: true,
+        openingSentAt: OPENING_AT,
+        ...data,
+      },
+      id: WORD_JOB_ID,
+      attemptsMade: 0,
+      timestamp: MESSAGE_TIME + 100,
+    };
+  }
+
+  function wordJobs() {
+    return mockQueueAdd.mock.calls.filter(
+      ([name, , opts]) => name === "process-postback" && String(opts?.jobId).startsWith("replyword_")
+    );
+  }
+
+  function anySends() {
+    return (
+      mockSendDirectMessage.mock.calls.length +
+      mockSendDirectMessageWithLinkButton.mock.calls.length +
+      mockSendDirectMessageWithButton.mock.calls.length +
+      mockSendPrivateReply.mock.calls.length +
+      mockSendPrivateReplyWithButton.mock.calls.length +
+      mockSendPrivateReplyWithLinkButton.mock.calls.length
+    );
+  }
+
+  let redis: FakeRedis;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    redis = new FakeRedis();
+    vi.mocked(getRedisConnection).mockReturnValue(redis as never);
+    // No campaign answers DMs by its keywords unless a test says so; the
+    // account is then looked up on its own.
+    mockPrisma.automation.findMany.mockResolvedValue([]);
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+      ...mockAutomation.instagramAccount,
+      workspaceId: "workspace_123",
+      username: "studio",
+      workspace: { conversationControls: null },
+    });
+    mockLinkSentSince.mockReset().mockResolvedValue(null);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  describe("the opening DM", () => {
+    it("ends with the hint, personalised, while the reply word is on", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([withWord]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        'Hey commenter_user, want the guide?\n\nNo button? Just reply "JA", commenter_user.',
+        "Yes please",
+        "reveal:auto_789:open"
+      );
+    });
+
+    it("goes out as before with the reply word off, whatever hint is stored", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...withWord, replyWordEnabled: false },
+      ]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        "Hey commenter_user, want the guide?",
+        "Yes please",
+        "reveal:auto_789:open"
+      );
+    });
+  });
+
+  describe("a DM that is a reply word", () => {
+    it("is answered as a tap on the latest opening DM's button, by one postback job, and no campaign answers it by its keywords", async () => {
+      openingRows({});
+      mockPrisma.automation.findMany.mockResolvedValue([keywordCampaign]);
+
+      await getProcessor()(word("Ja!"));
+
+      expect(wordJobs()).toEqual([
+        [
+          "process-postback",
+          {
+            instagramAccountId: "ig_456",
+            accountConnectionId: "ig_account_row_1",
+            userId: "commenter_999",
+            payload: "reveal:auto_789:open",
+            mid: WORD_MID,
+            tappedAt: MESSAGE_TIME,
+            replyWord: true,
+            openingSentAt: OPENING_AT,
+          },
+          { jobId: WORD_JOB_ID },
+        ],
+      ]);
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+      // The DM is still recorded: it opened the window.
+      expect(mockPrisma.contact.upsert).toHaveBeenCalled();
+      expect(mockPrisma.dmLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            instagramAccountId: "ig_account_row_1",
+            commenterId: "commenter_999",
+            automation: { openingDmEnabled: true },
+          }),
+        })
+      );
+      expect(mockLinkSentSince).toHaveBeenCalledWith({
+        automationId: "auto_789",
+        userId: "commenter_999",
+        since: OPENING_AT,
+        waiting: true,
+      });
+    });
+
+    it("carries the follow check's payload for a follow-gated campaign", async () => {
+      openingRows({ automation: { requireFollow: true } });
+
+      await getProcessor()(word("ja bitte 🙂"));
+
+      expect(wordJobs()).toHaveLength(1);
+      expect(wordJobs()[0][1]).toMatchObject({ payload: "followcheck:auto_789:open" });
+    });
+
+    it("answers for the newest opening DM only: an older campaign with the word never answers for a newer one without it", async () => {
+      openingRows(
+        { automationId: "auto_word", dmSentAt: new Date(NOW - 2 * HOUR) },
+        {
+          automationId: "auto_plain",
+          dmSentAt: new Date(NOW - HOUR),
+          automation: { replyWordEnabled: false, replyWords: [] },
+        }
+      );
+      mockPrisma.automation.findMany.mockResolvedValue([keywordCampaign]);
+
+      await getProcessor()(word("Ja!"));
+
+      expect(wordJobs()).toEqual([]);
+      // The DM goes on to the campaigns' keywords, as before.
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing once the campaign's link reached the person since the opening DM", async () => {
+      openingRows({});
+      mockLinkSentSince.mockResolvedValue("link");
+
+      await getProcessor()(word("Ja!"));
+
+      expect(wordJobs()).toEqual([]);
+      expect(anySends()).toBe(0);
+    });
+
+    it("does nothing for an opening DM older than 7 days", async () => {
+      openingRows({ dmSentAt: new Date(NOW - 8 * DAY), updatedAt: new Date(NOW - 8 * DAY) });
+
+      await getProcessor()(word("Ja!"));
+
+      expect(wordJobs()).toEqual([]);
+      expect(mockLinkSentSince).not.toHaveBeenCalled();
+    });
+
+    it("takes an opening DM that may have gone out by when its row was written", async () => {
+      openingRows({ dmSentAt: null, updatedAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(word("JA"));
+
+      expect(wordJobs()[0][1]).toMatchObject({ openingSentAt: NOW - HOUR });
+    });
+
+    it.each([
+      ["part of a sentence", "Ja, aber erst morgen"],
+      ["a longer word", "Jacke"],
+      ["a word the campaign does not have", "bitte"],
+    ])("is no reply word as %s", async (_case, text) => {
+      openingRows({});
+
+      await getProcessor()(word(text));
+
+      expect(wordJobs()).toEqual([]);
+    });
+
+    it("never looks a DM over 40 characters up", async () => {
+      openingRows({});
+
+      await getProcessor()(word(`ja ${"a".repeat(38)}`));
+
+      expect(mockPrisma.dmLog.findMany).not.toHaveBeenCalled();
+      expect(wordJobs()).toEqual([]);
+    });
+
+    it("makes one link of two words within 60 seconds, and the second gets no keyword answer either", async () => {
+      openingRows({});
+      mockPrisma.automation.findMany.mockResolvedValue([keywordCampaign]);
+      const processor = getProcessor();
+
+      await processor(word("Ja!"));
+      await processor({ ...word("ja bitte", { messageId: "mid:word/2" }), id: "message_job_word_2" });
+
+      expect(wordJobs()).toHaveLength(1);
+      expect(anySends()).toBe(0);
+      // The lock lasts a minute and holds the first DM's id.
+      expect(await redis.get("replyword:auto_789:commenter_999")).toBe(WORD_MID);
+    });
+
+    it("queues the same job again when its own DM's job is retried", async () => {
+      openingRows({});
+      const processor = getProcessor();
+
+      await processor(word("Ja!"));
+      await processor({ ...word("Ja!"), attemptsMade: 1 });
+
+      expect(wordJobs()).toHaveLength(2);
+      expect(wordJobs().map(([, , opts]) => opts.jobId)).toEqual([WORD_JOB_ID, WORD_JOB_ID]);
+    });
+
+    it("is not looked for again in a copy of the DM's job", async () => {
+      openingRows({});
+
+      await getProcessor()(word("Ja!", { pauseRequeue: 1 }));
+
+      expect(mockPrisma.dmLog.findMany).not.toHaveBeenCalled();
+      expect(wordJobs()).toEqual([]);
+    });
+
+    it("is no reply word when it is a stop word: the stop wins", async () => {
+      openingRows({ automation: { replyWords: ["stop"] } });
+
+      await getProcessor()(word("STOP"));
+
+      expect(wordJobs()).toEqual([]);
+      expect(mockPrisma.dmLog.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("its tap", () => {
+    it("brings the link as a tap does: the row says (reply word), then the follow-up, the tag and the offer", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue({
+        ...withWord,
+        deliveryTag: "[LM] Guide",
+        followUpEnabled: true,
+        followUpMessage: "Thanks!",
+        followUpDelayMinutes: 5,
+        offersEnabled: true,
+      });
+
+      await getProcessor()(wordTap());
+
+      expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        "Here is your guide",
+        [expect.objectContaining({ url: urlOf("abc123") })]
+      );
+      expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { automationId_commentId: { automationId: "auto_789", commentId: "reveal:commenter_999" } },
+          create: expect.objectContaining({ commentText: "(reply word)", status: "SENT" }),
+        })
+      );
+      // Claimed by the DM's mid, as a tap by its own.
+      expect(mockPrisma.postbackDelivery.create).toHaveBeenCalledWith({
+        data: { id: sha(["ig_account_row_1", "auto_789", "commenter_999", WORD_MID]) },
+      });
+      expect(afterLinkDelivered).toHaveBeenCalledWith(
+        expect.objectContaining({
+          via: "tap",
+          interactionAt: MESSAGE_TIME,
+          triggerId: WORD_MID,
+        })
+      );
+      expect(mockQueueAdd).toHaveBeenCalledWith(
+        "process-followup",
+        expect.objectContaining({ automationId: "auto_789", userId: "commenter_999" }),
+        expect.objectContaining({ jobId: "followup_auto_789_commenter_999" })
+      );
+      expect(mockLinkSentSince).toHaveBeenCalledWith({
+        automationId: "auto_789",
+        userId: "commenter_999",
+        since: OPENING_AT,
+        waiting: true,
+      });
+    });
+
+    it("stands back when the link reached the person meanwhile", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+      mockLinkSentSince.mockResolvedValue("link");
+
+      await getProcessor()(wordTap());
+
+      expect(anySends()).toBe(0);
+      expect(mockDecryptToken).not.toHaveBeenCalled();
+      expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+    });
+
+    it("asks Instagram nothing once the window from the word has closed, and ends a link that waited", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+      await getProcessor()(wordTap({ tappedAt: NOW - 25 * HOUR }));
+      expect(anySends()).toBe(0);
+      expect(mockDecryptToken).not.toHaveBeenCalled();
+      expect(mockPrisma.dmLog.updateMany).not.toHaveBeenCalled();
+
+      await getProcessor()(wordTap({ tappedAt: NOW - 25 * HOUR, pauseRequeue: 1, tapId: WORD_MID }));
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+        where: { automationId: "auto_789", commentId: "reveal:commenter_999", status: "PENDING" },
+        data: {
+          status: "FAILED",
+          errorMessage: "Not sent: Instagram's 24-hour window from the reply word closed",
+        },
+      });
+    });
+
+    it("still answers late when the person tapped or wrote again since", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+      mockPrisma.contact.findUnique.mockResolvedValue({
+        id: "contact_1",
+        lastInteractionAt: new Date(NOW - HOUR),
+        automationPausedUntil: null,
+        automationPauseReason: null,
+        automationStoppedAt: null,
+      });
+
+      await getProcessor()(wordTap({ tappedAt: NOW - 25 * HOUR }));
+
+      expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not look again in a copy for the account's pause, whose own link may be the one that waits", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+      mockLinkSentSince.mockResolvedValue("link");
+
+      await getProcessor()(wordTap({ pauseRequeue: 1, tapId: WORD_MID }));
+
+      expect(mockLinkSentSince).not.toHaveBeenCalled();
+      expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks a non-follower of a follow-gated campaign to follow first, as after a tap on the opening DM", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue({
+        ...withWord,
+        requireFollow: true,
+        followPromptMessage: "Follow me first",
+        followPromptButtonLabel: "Done",
+      });
+      mockGetUserFollowStatus.mockResolvedValue(false);
+
+      await getProcessor()(wordTap({ payload: "followcheck:auto_789:open" }));
+
+      expect(mockSendDirectMessageWithButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        "Follow me first",
+        "Done",
+        "followcheck:auto_789"
+      );
+      expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+    });
+
+    describe("of someone who unsent the word (B6)", () => {
+      const unsend = () => redis.set(unsentMarkerKey(WORD_MID), "1", "PX", 7 * DAY);
+
+      it("asks Instagram nothing, and a link that waited for the account's pause ends with B6's reason", async () => {
+        await unsend();
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap({ pauseRequeue: 1, tapId: WORD_MID }));
+
+        expect(anySends()).toBe(0);
+        expect(mockDecryptToken).not.toHaveBeenCalled();
+        expect(mockGetUserFollowStatus).not.toHaveBeenCalled();
+        expect(mockPrisma.automation.findFirst).not.toHaveBeenCalled();
+        expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+          where: { automationId: "auto_789", commentId: "reveal:commenter_999", status: "PENDING" },
+          data: { status: "FAILED", errorMessage: UNSENT_NOT_SENT },
+        });
+      });
+
+      it("settles nothing on the job's first run, which left no waiting link", async () => {
+        await unsend();
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(anySends()).toBe(0);
+        expect(mockPrisma.dmLog.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("is answered by no copy held for the person's pause either", async () => {
+        await unsend();
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap({ heldRequeue: 1, tapId: WORD_MID }));
+
+        expect(anySends()).toBe(0);
+        expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: { status: "FAILED", errorMessage: UNSENT_NOT_SENT },
+          })
+        );
+      });
+    });
+
+    describe("of a paused or stopped person (B5)", () => {
+      function contact(state: Record<string, unknown>) {
+        mockPrisma.contact.findUnique.mockResolvedValue({
+          id: "contact_1",
+          lastInteractionAt: new Date(MESSAGE_TIME),
+          automationPausedUntil: null,
+          automationPauseReason: null,
+          automationStoppedAt: null,
+          ...state,
+        });
+      }
+
+      it("sends nothing to a person who opted out", async () => {
+        contact({ automationStoppedAt: new Date(NOW - HOUR) });
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(anySends()).toBe(0);
+        expect(mockQueueAdd).not.toHaveBeenCalled();
+      });
+
+      it("holds the link for a pause the person asked for while the window allows", async () => {
+        contact({ automationPausedUntil: new Date(NOW + 2 * HOUR), automationPauseReason: "HUMAN_REQUESTED" });
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(anySends()).toBe(0);
+        const held = mockQueueAdd.mock.calls.filter(([, , opts]) => String(opts?.jobId).includes("_held_"));
+        expect(held).toHaveLength(1);
+        expect(held[0][1]).toMatchObject({ replyWord: true, mid: WORD_MID, tappedAt: MESSAGE_TIME });
+      });
+
+      it("sends the link during a pause after the owner's reply by hand", async () => {
+        contact({ automationPausedUntil: new Date(NOW + 2 * HOUR), automationPauseReason: "OWNER_REPLIED" });
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
+  describe("the link as text", () => {
+    it("puts every link into the link DM's text with the person's token, once each, and keeps the buttons", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue({
+        ...mockAutomation,
+        dmMessage: "Here is your guide {link}",
+        linkAsTextEnabled: true,
+        trackedLinks: [link, second],
+      });
+
+      await getProcessor()(createMockPostbackJob());
+
+      const text = `Here is your guide ${urlOf("abc123")}\n${urlOf("def456")}`;
+      expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        text,
+        [
+          expect.objectContaining({ url: urlOf("abc123") }),
+          expect.objectContaining({ url: urlOf("def456") }),
+        ]
+      );
+      expect(text.split(urlOf("abc123"))).toHaveLength(2);
+    });
+
+    it("does the same in the private reply that carries the link itself", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...mockAutomation, dmMessage: "Grab the guide below", linkAsTextEnabled: true, trackedLinks: [link] },
+      ]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        `Grab the guide below\n${urlOf("abc123")}`,
+        [expect.objectContaining({ url: urlOf("abc123") })]
+      );
+    });
+
+    it("leaves the text alone while it is off", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...mockAutomation, dmMessage: "Grab the guide below", trackedLinks: [link] },
+      ]);
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReplyWithLinkButton).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        "Grab the guide below",
+        [expect.objectContaining({ url: urlOf("abc123") })]
+      );
+    });
+  });
+
+  // The fix of plan S8: the text that goes out alone after Instagram refused
+  // the button message lost the primary link of a link DM without {link},
+  // as the dashboard's create route and the import store it.
+  describe("the text after a refused button message", () => {
+    const refused = () =>
+      new MetaApiError(100, undefined, undefined, "Unsupported message template");
+
+    it("carries every link of a private reply whose text has no {link}", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...mockAutomation, dmMessage: "Grab the guide below", trackedLinks: [link, second] },
+      ]);
+      mockSendPrivateReplyWithLinkButton.mockRejectedValue(refused());
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        `Grab the guide below\n${urlOf("abc123")}\n${urlOf("def456")}`
+      );
+    });
+
+    it("carries every link of the link after a tap too", async () => {
+      mockPrisma.automation.findFirst.mockResolvedValue({
+        ...mockAutomation,
+        dmMessage: "Grab the guide below",
+        trackedLinks: [link],
+      });
+      mockSendDirectMessageWithLinkButton.mockRejectedValue(refused());
+
+      await getProcessor()(createMockPostbackJob());
+
+      expect(mockSendDirectMessage).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "commenter_999",
+        `Grab the guide below\n${urlOf("abc123")}`
+      );
+    });
+
+    it("keeps the link where {link} stands and adds no second copy of it", async () => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        { ...mockAutomation, dmMessage: "Here {link} is your guide", trackedLinks: [link, second] },
+      ]);
+      mockSendPrivateReplyWithLinkButton.mockRejectedValue(refused());
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).toHaveBeenCalledWith(
+        META_AUTH,
+        "ig_456",
+        "comment_555",
+        `Here ${urlOf("abc123")} is your guide\n${urlOf("def456")}`
+      );
     });
   });
 });

@@ -14,6 +14,7 @@ import {
   withImportRow,
   type MessageDefaults,
 } from "../lib/campaigns/message-defaults";
+import { openingWithHintLength, replyWordIssue } from "../lib/conversation/reply-word";
 
 // 11 units of text plus five emoji of two units each: 21 UTF-16 units but
 // only 16 code points, so zod's own .max(20) would let it through.
@@ -128,6 +129,12 @@ describe("the built-in German defaults", () => {
       ],
       ignoreQuestionComments: true,
       offersEnabled: true,
+      // B7 off (plan S8 amendment A), with the words and the hint of the
+      // owner's answer to question Q12 for whoever switches it on.
+      replyWordEnabled: false,
+      replyWords: ["ja", "ja bitte"],
+      replyWordHint: "Kein Button zu sehen? Antworte einfach mit „JA“.",
+      linkAsTextEnabled: false,
     });
   });
 
@@ -337,6 +344,94 @@ describe("parseMessageDefaults", () => {
     expect(parseMessageDefaults({})).toBeNull();
     expect(parseMessageDefaults({ ...german, version: 2 })).toBeNull();
     expect(parseMessageDefaults({ ...german, campaign: { ...german.campaign, linkButtonLabel: LABEL_21_UNITS } })).toBeNull();
+  });
+});
+
+// B7 (Meta submission plan, part B, plan S8 amendment A): the reply word and
+// the links as text are among the defaults: off in the German set, on in the
+// English one the app review's demo workspace starts with.
+describe("the reply word and the links as text in the defaults", () => {
+  const B7_FIELDS = ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"] as const;
+
+  // Defaults a workspace saved before B7.
+  function savedBeforeB7(): unknown {
+    const saved = structuredClone(german) as unknown as { campaign: Record<string, unknown> };
+    for (const field of B7_FIELDS) delete saved.campaign[field];
+    saved.campaign.dmMessage = "Hier ist dein Link 👇";
+    return saved;
+  }
+
+  it("are on in the English set, valid for its own opening DM, and within the 640 units", () => {
+    expect(english.campaign).toMatchObject({
+      replyWordEnabled: true,
+      replyWords: ["yes"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: true,
+    });
+    expect(replyWordIssue(english.campaign)).toBeNull();
+    expect(openingWithHintLength(english.campaign.openingDmMessage, english.campaign.replyWordHint)).toBeLessThanOrEqual(640);
+  });
+
+  it("are off in the German set, with words and a hint that hold once switched on", () => {
+    expect(german.campaign).toMatchObject({ replyWordEnabled: false, linkAsTextEnabled: false });
+    expect(replyWordIssue({ ...german.campaign, replyWordEnabled: true })).toBeNull();
+  });
+
+  it("are off in the empty defaults", () => {
+    expect(EMPTY_MESSAGE_DEFAULTS.campaign).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: [],
+      replyWordHint: "",
+      linkAsTextEnabled: false,
+    });
+  });
+
+  it("come from the fill for defaults saved before them, and only those", () => {
+    expect(lacksLaterDefaults(savedBeforeB7())).toBe(true);
+
+    const filledGerman = parseMessageDefaults(savedBeforeB7(), german);
+    expect(filledGerman!.campaign.dmMessage).toBe("Hier ist dein Link 👇");
+    expect(filledGerman!.campaign).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: ["ja", "ja bitte"],
+      linkAsTextEnabled: false,
+    });
+    expect(messageDefaultsSchema.safeParse(filledGerman).success).toBe(true);
+    // The fill's own list is not handed out.
+    filledGerman!.campaign.replyWords.push("changed");
+    expect(german.campaign.replyWords).toEqual(["ja", "ja bitte"]);
+
+    expect(parseMessageDefaults(savedBeforeB7(), english)!.campaign).toMatchObject({
+      replyWordEnabled: true,
+      replyWords: ["yes"],
+      linkAsTextEnabled: true,
+    });
+    // Without a fill, as lib/campaigns/create.ts reads them: off.
+    expect(parseMessageDefaults(savedBeforeB7())!.campaign).toMatchObject({
+      replyWordEnabled: false,
+      replyWords: [],
+      replyWordHint: "",
+      linkAsTextEnabled: false,
+    });
+  });
+
+  it("are saved field by field, each word at most 30 characters", () => {
+    const update = messageDefaultsUpdateSchema.safeParse({
+      campaign: { replyWordEnabled: true, replyWords: [" ja "], replyWordHint: " Schreib JA. ", linkAsTextEnabled: true },
+    });
+    expect(update.success).toBe(true);
+    expect(update.data?.campaign).toEqual({
+      replyWordEnabled: true,
+      replyWords: ["ja"],
+      replyWordHint: "Schreib JA.",
+      linkAsTextEnabled: true,
+    });
+    for (const replyWords of [["x".repeat(31)], [" "], ["a", "b", "c", "d", "e", "f"]]) {
+      expect(messageDefaultsUpdateSchema.safeParse({ campaign: { replyWords } }).success, String(replyWords)).toBe(false);
+    }
+    expect(
+      messageDefaultsUpdateSchema.safeParse({ campaign: { replyWordHint: "x".repeat(301) } }).success
+    ).toBe(false);
   });
 });
 

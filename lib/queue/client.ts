@@ -102,6 +102,16 @@ export interface ProcessPostbackJob {
   // or the owner's own pause, lib/conversation/automation-block.ts); its
   // copies are postback_<claim>_held_<n>, at most 3.
   heldRequeue?: number;
+  // B7: not a tap but a typed reply word standing in for the opening DM's
+  // button (lib/conversation/reply-word-messages.ts), queued as
+  // replyword_<account>_<mid>: `mid` is the DM's and `tappedAt` its time.
+  // It runs as a tap, except that it stands back when the campaign's link
+  // reached the person after their opening DM, never answers a DM the
+  // person unsent (B6), and its link row says "(reply word)". An older
+  // worker runs it as a tap.
+  replyWord?: boolean;
+  // With replyWord: when the opening DM it answers went out (epoch ms).
+  openingSentAt?: number;
 }
 
 // Scheduled after the link is delivered, to send the appreciation follow-up.

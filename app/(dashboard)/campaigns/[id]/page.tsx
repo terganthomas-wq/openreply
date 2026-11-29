@@ -58,6 +58,10 @@ interface Campaign {
   offersEnabled?: boolean;
   offerIds?: string[];
   offerDelayHours?: number;
+  replyWordEnabled?: boolean;
+  replyWords?: string[];
+  replyWordHint?: string | null;
+  linkAsTextEnabled?: boolean;
   isActive: boolean;
   instagramAccountId: string;
   instagramAccount: { username: string };
@@ -208,6 +212,9 @@ export default function CampaignDetailPage() {
     : [];
   // Right after the link, or 22 hours later.
   const offerLate = offerStartsLate(campaign.offerDelayHours);
+  // B7: the reply word counts only with the opening DM it stands in for.
+  const replyWordOn =
+    campaign.openingDmEnabled && campaign.replyWordEnabled === true;
 
   const trigger = campaign.matchAnyPost
     ? t("Any post or reel")
@@ -299,6 +306,23 @@ export default function CampaignDetailPage() {
           <Summary title={t("They will get an opening DM")}>
             <FieldBox>{campaign.openingDmMessage || t("Opening message")}</FieldBox>
             <FieldBox>{campaign.openingDmButtonLabel || t("Button")}</FieldBox>
+            {/* B7: the words are the user's own, never translated. */}
+            {replyWordOn && (
+              <div className="space-y-1.5">
+                <p className="text-xs text-muted">
+                  {t("Reply word instead of the button")}
+                </p>
+                <FieldBox>{(campaign.replyWords ?? []).join(", ")}</FieldBox>
+                {campaign.replyWordHint && (
+                  <>
+                    <p className="text-xs text-muted">
+                      {t("Hint added to the opening DM")}
+                    </p>
+                    <FieldBox>{campaign.replyWordHint}</FieldBox>
+                  </>
+                )}
+              </div>
+            )}
           </Summary>
         )}
 
@@ -334,6 +358,11 @@ export default function CampaignDetailPage() {
             <FieldBox>
               {campaign.trackedLinks?.[1]?.label || "Open link"}
             </FieldBox>
+          )}
+          {hasLink && campaign.linkAsTextEnabled && (
+            <p className="text-xs text-muted">
+              {t("Also put the link into the message as text")}
+            </p>
           )}
         </Summary>
 
@@ -500,6 +529,7 @@ export default function CampaignDetailPage() {
             openingDmEnabled={campaign.openingDmEnabled}
             openingDmMessage={campaign.openingDmMessage ?? ""}
             openingDmButtonLabel={campaign.openingDmButtonLabel ?? ""}
+            openingDmHint={replyWordOn ? campaign.replyWordHint ?? "" : ""}
             revealMessage={campaign.dmMessage}
             hasLink={hasLink}
             linkButtonLabel={campaign.linkButtonLabel ?? "Open link"}
@@ -511,6 +541,11 @@ export default function CampaignDetailPage() {
             secondLinkButtonLabel={
               campaign.trackedLinks?.[1]?.label ?? "Open link"
             }
+            secondLinkUrl={
+              campaign.trackedLinks?.[1]?.trackedUrl ??
+              campaign.trackedLinks?.[1]?.destinationUrl
+            }
+            linkAsText={campaign.linkAsTextEnabled === true}
             requireFollow={campaign.requireFollow}
             followPromptMessage={campaign.followPromptMessage ?? ""}
             followPromptButtonLabel={

@@ -389,6 +389,15 @@ model Automation {
   // lib/offers/schedule.ts) hours after the tap or DM that brought the link, then
   // without a reminder. Only these two values; lib/campaigns/schema.ts checks them.
   offerDelayHours              Int      @default(0)
+  /// B7: a typed reply word stands in for the opening DM's button (Instagram
+  /// on the web shows no buttons). Off for every existing campaign.
+  replyWordEnabled             Boolean  @default(false)
+  /// The words, matched as the whole message (B5's normalizer). At most 5.
+  replyWords                   String[] @default([])
+  /// Added to the opening DM's text; it or the opening text names a word.
+  replyWordHint                String?
+  /// B7: the link DM's text also carries the tracked URLs as plain text.
+  linkAsTextEnabled            Boolean  @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

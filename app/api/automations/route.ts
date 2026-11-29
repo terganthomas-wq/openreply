@@ -13,8 +13,15 @@ import { syncCampaignLinks } from "@/lib/campaigns/links";
 import {
   createCampaign,
   offersExist,
+  replyWordCollisionFailure,
   uniqueOfferIds,
 } from "@/lib/campaigns/create";
+import {
+  LINK_AS_TEXT_LENGTH_RULE_MESSAGE,
+  linkAsTextTooLong,
+  replyWordIssue,
+  replyWordIssueMessage,
+} from "@/lib/conversation/reply-word";
 import {
   createAutomationSchema,
   FOLLOW_PROMPT_RULE_MESSAGE,
@@ -40,6 +47,31 @@ function unknownOfferResponse() {
     { success: false, error: "Unknown offer" },
     { status: 400 }
   );
+}
+
+/**
+ * B7: how many tracked links the campaign has once this save is applied
+ * (syncCampaignLinks): for the link and the second link a URL sets one, an
+ * empty string removes it, null or undefined keeps the stored one; any
+ * further stored link stays.
+ */
+async function linkCountAfterSave(
+  automationId: string,
+  primaryUrl: string | null | undefined,
+  secondaryUrl: string | null | undefined
+): Promise<number> {
+  const stored = await prisma.trackedLink.findMany({
+    where: { automationId },
+    orderBy: TRACKED_LINK_ORDER,
+    select: { id: true },
+  });
+  const primary =
+    primaryUrl !== undefined && primaryUrl !== null ? primaryUrl !== "" : stored.length >= 1;
+  const secondary =
+    secondaryUrl !== undefined && secondaryUrl !== null
+      ? secondaryUrl !== ""
+      : stored.length >= 2;
+  return Number(primary) + Number(secondary) + Math.max(0, stored.length - 2);
 }
 
 export async function GET(request: NextRequest) {
@@ -234,7 +266,14 @@ export async function POST(request: NextRequest) {
   const result = await createCampaign(workspaceId, parsed.data);
   if (!result.ok) {
     return NextResponse.json(
-      { success: false, error: result.error },
+      {
+        success: false,
+        error: result.error,
+        // A refused field, shaped like zod's flatten(), so the editor names it.
+        ...(result.fieldErrors
+          ? { details: { formErrors: [], fieldErrors: result.fieldErrors } }
+          : {}),
+      },
       { status: result.status }
     );
   }
@@ -326,7 +365,15 @@ export async function PATCH(request: NextRequest) {
   if (automationData.openingDmEnabled === false) {
     automationData.openingDmMessage = null;
     automationData.openingDmButtonLabel = null;
+    // B7: the reply word stands in for the opening DM's button.
+    automationData.replyWordEnabled = false;
   }
+  // B7: the words and the hint only with their switch; an empty hint is none.
+  if (automationData.replyWordEnabled === false) {
+    automationData.replyWords = [];
+    automationData.replyWordHint = null;
+  }
+  if (automationData.replyWordHint === "") automationData.replyWordHint = null;
   if (automationData.requireFollow === false) {
     automationData.followPromptMessage = null;
     automationData.followPromptButtonLabel = null;
@@ -412,6 +459,68 @@ export async function PATCH(request: NextRequest) {
       },
       { status: 400 }
     );
+  }
+
+  // B7: the reply word's rules, checked the same way: only when the body
+  // touches the reply word or the opening DM it stands in for (switching
+  // the opening DM off switched it off above). The links as text only when
+  // it touches them, the link DM or its links.
+  const replyWordErrors: Record<string, string[]> = {};
+  if (
+    automationData.replyWordEnabled !== undefined ||
+    automationData.replyWords !== undefined ||
+    automationData.replyWordHint !== undefined ||
+    automationData.openingDmEnabled !== undefined ||
+    automationData.openingDmMessage !== undefined ||
+    automationData.openingDmButtonLabel !== undefined
+  ) {
+    const issue = replyWordIssue(merged);
+    if (issue) replyWordErrors[issue.field] = [replyWordIssueMessage(issue)];
+  }
+  if (
+    merged.linkAsTextEnabled &&
+    (automationData.linkAsTextEnabled !== undefined ||
+      automationData.dmMessage !== undefined ||
+      trackedDestinationUrl != null ||
+      secondaryDestinationUrl != null) &&
+    linkAsTextTooLong(
+      merged,
+      await linkCountAfterSave(automationId, trackedDestinationUrl, secondaryDestinationUrl)
+    )
+  ) {
+    replyWordErrors.dmMessage = [LINK_AS_TEXT_LENGTH_RULE_MESSAGE];
+  }
+  if (Object.keys(replyWordErrors).length > 0) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Invalid input",
+        details: { formErrors: [], fieldErrors: replyWordErrors },
+      },
+      { status: 400 }
+    );
+  }
+  // B7: a reply word that is one of the workspace's hand-off, stop or start
+  // words (B5) would never reach the campaign.
+  if (
+    merged.replyWordEnabled &&
+    (automationData.replyWordEnabled !== undefined ||
+      automationData.replyWords !== undefined)
+  ) {
+    const collision = replyWordCollisionFailure(
+      merged,
+      context.workspace.conversationControls
+    );
+    if (collision) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: collision.error,
+          details: { formErrors: [], fieldErrors: collision.fieldErrors },
+        },
+        { status: collision.status }
+      );
+    }
   }
 
   if (automationData.offerIds !== undefined) {

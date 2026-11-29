@@ -158,6 +158,58 @@ export type LostTapAnswer =
   | "tap";
 
 /**
+ * Whether the campaign answered the person after `since` (epoch ms) with
+ * its link, by the database: the link reached them later than that (its
+ * "reveal:<person>" row SENT after it) or may have (unconfirmed, written
+ * after it); with `waiting`, also a link that waits for an R1 pause
+ * (PENDING, written after it); or the campaign answered a keyword DM of
+ * theirs after it ("dm:<mid>": sent, waiting or unconfirmed). A FAILED link
+ * is no answer. Null when none of these holds.
+ *
+ * A lost tap's job (lostTapAnswered) counts no waiting link: that may be
+ * its own. A reply word (B7, lib/conversation/reply-word-messages.ts) counts
+ * one: a tap's link that waits goes out after the pause anyway.
+ */
+export async function linkSentSince({
+  automationId,
+  userId,
+  since,
+  waiting = false,
+}: {
+  automationId: string;
+  userId: string;
+  /** Epoch ms. */
+  since: number;
+  waiting?: boolean;
+}): Promise<"link" | "dm" | null> {
+  const reveal = await prisma.dmLog.findUnique({
+    where: { automationId_commentId: { automationId, commentId: `reveal:${userId}` } },
+    select: { status: true, dmSentAt: true, dmDeliveryUnconfirmed: true, updatedAt: true },
+  });
+  if (reveal) {
+    if (reveal.status === "SENT" && reveal.dmSentAt && reveal.dmSentAt.getTime() > since) {
+      return "link";
+    }
+    if (reveal.dmDeliveryUnconfirmed && reveal.updatedAt.getTime() > since) return "link";
+    if (waiting && reveal.status === "PENDING" && reveal.updatedAt.getTime() > since) {
+      return "link";
+    }
+  }
+
+  const answeredDm = await prisma.dmLog.findFirst({
+    where: {
+      automationId,
+      commenterId: userId,
+      commentId: { startsWith: "dm:" },
+      createdAt: { gt: new Date(since) },
+      OR: [{ status: "SENT" }, { status: "PENDING" }, { dmDeliveryUnconfirmed: true }],
+    },
+    select: { id: true },
+  });
+  return answeredDm ? "dm" : null;
+}
+
+/**
  * Whether the person was answered since the lost tap a job continues
  * (lib/queue/dm-worker.ts): the campaign's link reached them after the tap
  * (SENT later than it) or may have (unconfirmed, written after it); the
@@ -187,28 +239,8 @@ export async function lostTapAnswered({
   /** The tap's id, as the conversation showed it. */
   mid: string | null;
 }): Promise<LostTapAnswer | null> {
-  const reveal = await prisma.dmLog.findUnique({
-    where: { automationId_commentId: { automationId, commentId: `reveal:${userId}` } },
-    select: { status: true, dmSentAt: true, dmDeliveryUnconfirmed: true, updatedAt: true },
-  });
-  if (reveal) {
-    if (reveal.status === "SENT" && reveal.dmSentAt && reveal.dmSentAt.getTime() > tappedAt) {
-      return "link";
-    }
-    if (reveal.dmDeliveryUnconfirmed && reveal.updatedAt.getTime() > tappedAt) return "link";
-  }
-
-  const answeredDm = await prisma.dmLog.findFirst({
-    where: {
-      automationId,
-      commenterId: userId,
-      commentId: { startsWith: "dm:" },
-      createdAt: { gt: new Date(tappedAt) },
-      OR: [{ status: "SENT" }, { status: "PENDING" }, { dmDeliveryUnconfirmed: true }],
-    },
-    select: { id: true },
-  });
-  if (answeredDm) return "dm";
+  const sent = await linkSentSince({ automationId, userId, since: tappedAt });
+  if (sent) return sent;
 
   const { taps } = await recordedTapsSince(instagramId, new Date(tappedAt), { userId });
   return taps.some((tap) => tap.automationId === automationId && tap.mid !== mid)

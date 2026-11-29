@@ -13,7 +13,9 @@ workspace" (`Workspace.reviewDemo = true`, migration
 `20261127180000_review_demo_workspace`). The reviewer user owns it, it is
 that user's only workspace, and it starts with the built-in English default
 texts (`lib/campaigns/message-defaults.ts`: no follow request and no offers,
-the question filter on). Later sign-ins reuse it, and two first sign-ins at
+the question filter on, and the reply word "yes" with the links as text on,
+because Instagram on the web shows no buttons; see
+[integrations.md](integrations.md)). Later sign-ins reuse it, and two first sign-ins at
 the same moment still create one (a transaction under an advisory lock).
 Creating it changes no row of another workspace, except that a PENDING
 invitation to the reviewer address is revoked. This is the only code that

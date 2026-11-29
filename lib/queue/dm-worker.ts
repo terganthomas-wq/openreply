@@ -74,7 +74,14 @@ import {
   isMarkedUnsent,
   messageJobId,
   scrubUnsentDmLogs,
+  UNSENT_NOT_SENT,
 } from "@/lib/conversation/unsent";
+import {
+  BUTTON_TAP_ROW_TEXT,
+  REPLY_WORD_ROW_TEXT,
+  withReplyWordHint,
+} from "@/lib/conversation/reply-word";
+import { handleReplyWord } from "@/lib/conversation/reply-word-messages";
 import {
   blocksDirectAnswers,
   sendDecision,
@@ -93,7 +100,7 @@ import {
   type ControlAccount,
 } from "@/lib/conversation/control-messages";
 import { handleEcho } from "@/lib/conversation/owner-reply";
-import { lostTapAnswered } from "@/lib/instagram/lost-tap-records";
+import { linkSentSince, lostTapAnswered } from "@/lib/instagram/lost-tap-records";
 import { LOST_TAP_SPACING_MS } from "@/lib/instagram/lost-tap-state";
 import { runLostTapSearch } from "@/lib/instagram/lost-tap-search";
 import { recentAccountUsagePercent } from "@/lib/meta/usage";
@@ -149,6 +156,7 @@ import {
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
 import {
+  appendLinkLines,
   buildTrackedUrl,
   renderMessageWithTracking,
   renderMessageWithoutLink,
@@ -206,9 +214,11 @@ function buildLinkButtons(
 }
 
 /**
- * Fallback text when Meta rejects the button template: render the primary link
- * inline, then append any extra tracked URLs on their own lines so no link is
- * lost.
+ * Fallback text when Meta rejects the button template: the text with the
+ * primary link where `{link}` or its address stands, then every tracked link
+ * that is not in it yet on a line of its own (appendLinkLines), so no link
+ * is lost. A link DM without `{link}`, as the import and the dashboard's
+ * create route store it, used to lose its primary link here.
  */
 function buildInlineLinkFallback(
   message: string,
@@ -224,10 +234,58 @@ function buildInlineLinkFallback(
       trackedLinks,
       recipientToken,
     }) || bodyText;
-  const extraUrls = trackedLinks
-    .slice(1)
-    .map((link) => buildTrackedUrl(link.slug, undefined, recipientToken));
-  return extraUrls.length > 0 ? `${base}\n${extraUrls.join("\n")}` : base;
+  return appendLinkLines(base, trackedLinks, recipientToken);
+}
+
+/**
+ * The text of a link DM that goes out with its link buttons: its words
+ * without `{link}`, or, with the campaign's links as text (B7), its words
+ * with the primary link where `{link}` stands and every link not in them on
+ * a line of its own, each with the person's token. The buttons stay either
+ * way. A link DM without words of its own (only for a campaign stored
+ * before that was refused, B9) gets the built-in one: `builtIn`.
+ */
+function linkMessageBody(
+  automation: {
+    dmMessage: string;
+    linkAsTextEnabled?: boolean | null;
+    trackedLinks: WorkerTrackedLink[];
+  },
+  commenterName: string | null | undefined,
+  recipientToken: string
+): { text: string; builtIn: boolean } {
+  if (automation.linkAsTextEnabled) {
+    return {
+      text: appendLinkLines(
+        renderMessageWithTracking({
+          message: automation.dmMessage,
+          commenterName,
+          trackedLinks: automation.trackedLinks,
+          recipientToken,
+        }),
+        automation.trackedLinks,
+        recipientToken
+      ),
+      builtIn: false,
+    };
+  }
+  const linkText = renderMessageWithoutLink({
+    message: automation.dmMessage,
+    commenterName,
+  });
+  return { text: linkText || LINK_TEXT_FALLBACK, builtIn: !linkText };
+}
+
+/**
+ * B7: the hint the opening DM ends with while the campaign's reply word is
+ * on, personalised like the opening itself; empty otherwise.
+ */
+function replyWordHintText(
+  automation: { replyWordEnabled?: boolean | null; replyWordHint?: string | null },
+  commenterName: string | null | undefined
+): string {
+  if (!automation.replyWordEnabled || !automation.replyWordHint?.trim()) return "";
+  return renderMessageWithoutLink({ message: automation.replyWordHint, commenterName });
 }
 
 type RevealAutomation = {
@@ -235,6 +293,7 @@ type RevealAutomation = {
   workspaceId: string;
   dmMessage: string;
   linkButtonLabel: string | null;
+  linkAsTextEnabled?: boolean | null;
   trackedLinks: WorkerTrackedLink[];
   instagramAccount: { instagramId: string };
 };
@@ -292,13 +351,10 @@ async function sendRevealDirectMessage({
 
   // Try button template first; if Meta rejects it, fall back to inline links.
   // A link DM without words of its own (only for a campaign stored before
-  // that was refused) gets the built-in one above the button.
-  const linkText = renderMessageWithoutLink({
-    message: automation.dmMessage,
-    commenterName,
-  });
-  const bodyText = linkText || LINK_TEXT_FALLBACK;
+  // that was refused) gets the built-in one above the button; with the
+  // campaign's links as text (B7) the text carries them too.
   const recipientToken = hashRecipientId(userId);
+  const body = linkMessageBody(automation, commenterName, recipientToken);
   const buttons = buildLinkButtons(
     automation.trackedLinks,
     automation.linkButtonLabel,
@@ -311,10 +367,10 @@ async function sendRevealDirectMessage({
       context: accessToken,
       instagramAccountId: automation.instagramAccount.instagramId,
       userId: userId,
-      text: bodyText,
+      text: body.text,
       buttons: buttons,
     });
-    builtInSent = !linkText;
+    builtInSent = body.builtIn;
   } catch (buttonError) {
     // A closed messaging window rejects the text retry too, so don't let it
     // overwrite the original error with a misleading one.
@@ -333,7 +389,7 @@ async function sendRevealDirectMessage({
           automation.dmMessage,
           commenterName,
           automation.trackedLinks,
-          bodyText,
+          body.text,
           recipientToken
         ),
       });
@@ -372,6 +428,12 @@ function commentJobBase(data: ProcessCommentJob): string {
 // carries the time of the tap it repeats; a tap is its own job's timestamp.
 function tapTime(job: Job<ProcessPostbackJob>): number {
   return job.data.tappedAt ?? job.timestamp ?? Date.now();
+}
+
+// What the DM log row of a tap's link says brought it: the tap, or a typed
+// reply word standing in for it (B7).
+function tapRowText(job: Job<ProcessPostbackJob>): string {
+  return job.data.replyWord ? REPLY_WORD_ROW_TEXT : BUTTON_TAP_ROW_TEXT;
 }
 
 /**
@@ -511,6 +573,9 @@ const PAUSE_CAMPAIGN_CHANGED_MESSAGE =
   "Not sent: the campaign was paused or changed while the account was paused";
 const PAUSE_NO_FOLLOW_MESSAGE =
   "Not sent: the follow check after the account's pause found no follow";
+// B7: a reply word's link that comes too late for Instagram's window.
+const REPLY_WORD_WINDOW_CLOSED_MESSAGE =
+  "Not sent: Instagram's 24-hour window from the reply word closed";
 
 /**
  * A tap's copy, queued for the account's pause, ends without the link: the
@@ -1622,11 +1687,16 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     let builtInText: BuiltInTextGap | null = null;
     try {
       if (useOpeningDm) {
-        const openingText = renderMessageWithTracking({
-          message: automation.openingDmMessage as string,
-          commenterName,
-          trackedLinks: [],
-        });
+        // B7: with the reply word on, the hint below the text names the
+        // word to type where Instagram shows no button (the web).
+        const openingText = withReplyWordHint(
+          renderMessageWithTracking({
+            message: automation.openingDmMessage as string,
+            commenterName,
+            trackedLinks: [],
+          }),
+          replyWordHintText(automation, commenterName)
+        );
         await sendPrivateReplyWithButton({
           context: accessToken,
           instagramAccountId: automation.instagramAccount.instagramId,
@@ -1660,16 +1730,15 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         });
         if (request.builtIn) builtInText = "follow request";
       } else if (automation.trackedLinks.length > 0) {
-        // Try button template first; if Meta rejects it, fall back to inline links.
-        const linkText = renderMessageWithoutLink({
-          message: automation.dmMessage,
-          commenterName,
-        });
-        const bodyText = linkText || LINK_TEXT_FALLBACK;
+        // Try button template first; if Meta rejects it, fall back to inline
+        // links. With the campaign's links as text (B7) the text carries
+        // them too.
+        const recipientToken = hashRecipientId(commenterId);
+        const body = linkMessageBody(automation, commenterName, recipientToken);
         const buttons = buildLinkButtons(
           automation.trackedLinks,
           automation.linkButtonLabel,
-          hashRecipientId(commenterId)
+          recipientToken
         );
 
         try {
@@ -1677,12 +1746,12 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
             context: accessToken,
             instagramAccountId: automation.instagramAccount.instagramId,
             commentId: commentId,
-            text: bodyText,
+            text: body.text,
             buttons: buttons,
             postId: mediaId,
             recipientId: commenterId,
           });
-          if (!linkText) builtInText = "link text";
+          if (body.builtIn) builtInText = "link text";
         } catch (buttonError) {
           // Only a template rejection is worth retrying as text. Anything else
           // (closed window, comment already replied to) fails the same way and
@@ -1697,8 +1766,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
             automation.dmMessage,
             commenterName,
             automation.trackedLinks,
-            bodyText,
-            hashRecipientId(commenterId)
+            body.text,
+            recipientToken
           );
           try {
             await sendPrivateReply({
@@ -2000,7 +2069,7 @@ async function holdTapForPause({
                 instagramAccountId: automation.instagramAccountId,
                 commenterId: userId,
                 commenterName,
-                commentText: "(button tap)",
+                commentText: tapRowText(job),
                 commentId: dedupeId,
               },
               reason
@@ -2051,7 +2120,7 @@ async function holdTapForPause({
       instagramAccountId: automation.instagramAccountId,
       commenterId: userId,
       commenterName,
-      commentText: "(button tap)",
+      commentText: tapRowText(job),
       commentId: dedupeId,
       status: "FAILED",
       errorMessage: pauseWindowClosedMessage(resumeAt),
@@ -2305,6 +2374,18 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   // this tap would.
   const pauseCopy = !fallback && Boolean(job.data.pauseRequeue);
 
+  // B7 with B6: a reply word the person unsent is answered by neither this
+  // job nor any copy of it (their ids do not name the DM, so the clean-up
+  // cannot remove them), and Instagram is asked nothing. A link that waits
+  // for the account's pause on its behalf ends with B6's reason.
+  if (job.data.replyWord && (await isMarkedUnsent(job.data.mid))) {
+    if (pauseCopy || job.data.heldRequeue) {
+      await settleWaitingReveal(automationId, userId, UNSENT_NOT_SENT);
+    }
+    console.log(`[DM Worker] Reply word ${job.id} was unsent: not answered`);
+    return;
+  }
+
   const automation = await findConversationCampaign(
     {
       instagramAccount: true,
@@ -2441,6 +2522,24 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     }
   }
 
+  // B7: a reply word is a DM, which opens Instagram's 24-hour window; its
+  // link goes out only while that window (or a later one the person opened)
+  // is still open, decided before anything leads to Meta. A job that runs
+  // late, after an outage, asks Instagram nothing.
+  if (
+    job.data.replyWord &&
+    !withinWindow(latestTime(knownContact?.lastInteractionAt, tapTime(job)))
+  ) {
+    console.log(
+      "[DM Worker] Reply word not answered: the messaging window closed",
+      job.id
+    );
+    if (pauseCopy || job.data.heldRequeue) {
+      await settleWaitingReveal(automation.id, userId, REPLY_WORD_WINDOW_CLOSED_MESSAGE);
+    }
+    return;
+  }
+
   // A2: a tap that a messaging silence swallowed, which the search after it
   // found in the conversation (lib/instagram/lost-tap-search.ts). Since then
   // the person may have tapped again, or got the link another way (a read
@@ -2459,6 +2558,28 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     if (answered) {
       console.log(
         `[DM Worker] Lost tap ${job.id} was answered meanwhile (${answered}): nothing sent`
+      );
+      return;
+    }
+  }
+
+  // B7: a reply word stands in for a tap on the opening DM's button only
+  // while the campaign's link has not reached the person since that opening
+  // DM (a tap, a read fallback or a DM keyword may have brought it by now,
+  // or a tap's link waits for the account's pause), so nobody gets it twice.
+  // A copy held for the person's pause looks again as well. A copy for the
+  // account's pause does not: its own link may be the one that waits, and
+  // it checks the link it may have missed below (pauseCopy).
+  if (job.data.replyWord && !job.data.pauseRequeue && !job.data.followRecheck) {
+    const sent = await linkSentSince({
+      automationId: automation.id,
+      userId,
+      since: job.data.openingSentAt ?? tapTime(job),
+      waiting: true,
+    });
+    if (sent) {
+      console.log(
+        `[DM Worker] Reply word ${job.id} was answered meanwhile (${sent}): nothing sent`
       );
       return;
     }
@@ -2541,7 +2662,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           instagramAccountId: automation.instagramAccountId,
           commenterId: userId,
           commenterName: waiting?.username ?? null,
-          commentText: "(button tap)",
+          commentText: tapRowText(job),
           commentId: dedupeId,
           status: "FAILED",
           errorMessage: message,
@@ -2821,7 +2942,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         instagramAccountId: automation.instagramAccountId,
         commenterId: userId,
         commenterName,
-        commentText: "(button tap)",
+        commentText: tapRowText(job),
         commentId: dedupeId,
         status: "SKIPPED_PLAN_LIMIT",
         errorMessage: `Monthly DM limit reached (${usage.limit})`,
@@ -2886,7 +3007,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         instagramAccountId: automation.instagramAccountId,
         commenterId: userId,
         commenterName,
-        commentText: "(button tap)",
+        commentText: tapRowText(job),
         commentId: dedupeId,
         status: "SENT",
         dmSentAt: new Date(),
@@ -2957,7 +3078,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         instagramAccountId: automation.instagramAccountId,
         commenterId: userId,
         commenterName,
-        commentText: "(button tap)",
+        commentText: tapRowText(job),
         commentId: dedupeId,
         status: "FAILED",
         errorMessage,
@@ -3397,6 +3518,20 @@ async function answerMessage(job: Job<ProcessMessageJob>): Promise<void> {
     if (handled === "handled") return;
   }
   if (standby) return;
+
+  // B7: a reply word in place of the opening DM's button
+  // (lib/conversation/reply-word-messages.ts) is answered as a tap on that
+  // button, by a postback job of its own, and no campaign answers the DM by
+  // its keywords. Only on the job's first run: its copies come from the
+  // keyword answers below, after the word was ruled out.
+  if (account && !job.data.pauseRequeue && !job.data.heldRequeue) {
+    const replyWord = await handleReplyWord({
+      job,
+      account,
+      messageTime: messageTime(job),
+    });
+    if (replyWord !== "none") return;
+  }
 
   const dedupeId = `dm:${messageId}`;
 

@@ -13,9 +13,16 @@ interface KeywordInputProps {
   keywords: string[];
   onChange: (keywords: string[]) => void;
   max?: number;
+  /** The longest word the field takes. */
+  maxLength?: number;
 }
 
-export default function KeywordInput({ keywords, onChange, max = 10 }: KeywordInputProps) {
+export default function KeywordInput({
+  keywords,
+  onChange,
+  max = 10,
+  maxLength,
+}: KeywordInputProps) {
   const { t } = useI18n();
   const [input, setInput] = useState("");
 
@@ -66,6 +73,9 @@ export default function KeywordInput({ keywords, onChange, max = 10 }: KeywordIn
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
+          // A word typed and left counts as added, so a save never drops it.
+          onBlur={() => addKeyword(input)}
+          maxLength={maxLength}
           placeholder={keywords.length === 0 ? t("Type keyword and press Enter...") : ""}
           className="flex-1 min-w-[120px] bg-transparent text-sm text-foreground placeholder:text-zinc-500 outline-none"
         />

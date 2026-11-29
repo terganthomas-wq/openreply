@@ -70,6 +70,15 @@ function savedBeforeSignups(): unknown {
   return stored;
 }
 
+// `saved` as stored before the reply word and the links as text (B7).
+function savedBeforeReplyWord(): unknown {
+  const stored = structuredClone(saved) as unknown as { campaign: Record<string, unknown> };
+  for (const field of ["replyWordEnabled", "replyWords", "replyWordHint", "linkAsTextEnabled"]) {
+    delete stored.campaign[field];
+  }
+  return stored;
+}
+
 function signIn(role: "OWNER" | "ADMIN" | "MEMBER", messageDefaults: unknown = null) {
   mockContext.mockResolvedValue({
     userId: "user_1",
@@ -262,6 +271,35 @@ describe("GET", () => {
     expect(portuguese.offer.signupMessage).toBe("");
     expect(portuguese.offer.tagTemplates.signedUp).toBe("{name} signed up");
     expect(portuguese.campaign).toEqual(saved.campaign);
+  });
+
+  // B7 (plan S8 amendment A): the same fill. A German reader's new
+  // campaigns open with the reply word off, an English reader's with it on.
+  it("reads defaults saved before the reply word with it from the reader's language", async () => {
+    signIn("OWNER", savedBeforeReplyWord());
+
+    expect((await (await GET()).json()).data.defaults).toEqual(saved);
+    expect(saved.campaign).toMatchObject({ replyWordEnabled: false, linkAsTextEnabled: false });
+
+    mockI18n.mockResolvedValue({ locale: "en" });
+    const english = (await (await GET()).json()).data.defaults;
+    expect(english.campaign).toEqual({
+      ...saved.campaign,
+      replyWordEnabled: true,
+      replyWords: ["yes"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: true,
+    });
+    expectNoWrites();
+  });
+
+  it("stores defaults saved before the reply word complete with the next save", async () => {
+    signIn("ADMIN", savedBeforeReplyWord());
+
+    const response = await put({ offer: { cardButtonLabel: "Jetzt" } });
+
+    expect(response.status).toBe(200);
+    expect(savedData().campaign).toEqual(saved.campaign);
   });
 
   it("stores such defaults complete with the next save", async () => {

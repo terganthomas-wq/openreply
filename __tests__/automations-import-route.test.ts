@@ -33,6 +33,8 @@ vi.mock("@/lib/workspace-access", () => ({
 }));
 
 import { POST as importCampaigns } from "../app/api/automations/import/route";
+import { getCurrentWorkspaceContext } from "@/lib/workspace-access";
+import { REPLY_WORD_CONTROL_RULE_MESSAGE } from "../lib/conversation/reply-word";
 import { POST as createCampaign } from "../app/api/automations/route";
 import {
   FOLLOW_PROMPT_RULE_MESSAGE,
@@ -234,6 +236,49 @@ describe("POST /api/automations/import", () => {
       },
     });
     expect(mockPrisma.automation.create).toHaveBeenCalledTimes(2);
+  });
+
+  // B7: a row's reply word goes through the same rules as in the editor,
+  // the workspace's control words included.
+  it("imports a row's reply word and links as text, and refuses a reply word that is a control word", async () => {
+    const replyWord = {
+      openingDmEnabled: true,
+      openingDmMessage: "Want the guide? Tap the button.",
+      openingDmButtonLabel: "Ja, schick sie mir",
+      replyWordEnabled: true,
+      replyWords: ["ja"],
+      replyWordHint: "Kein Button? Schreib JA.",
+      linkAsTextEnabled: true,
+    };
+    const context = {
+      workspaceId: "workspace_123",
+      role: "OWNER",
+      workspace: { conversationControls: null },
+    } as never;
+    vi.mocked(getCurrentWorkspaceContext)
+      .mockResolvedValueOnce(context)
+      .mockResolvedValueOnce(context);
+
+    const imported = await importCampaigns(importRequest([{ ...olderRow, ...replyWord }]));
+    expect(imported.status).toBe(200);
+    expect(createData()).toMatchObject(replyWord);
+
+    const refused = await importCampaigns(
+      importRequest([olderRow, { ...olderRow, postId: "media_2", ...replyWord, replyWords: ["ja", "stopp"] }])
+    );
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      success: false,
+      error: "Invalid import data",
+      details: [
+        {
+          row: 2,
+          formErrors: ["A reply word must not be a hand-off, stop or start word: “stopp”"],
+          fieldErrors: { replyWords: [REPLY_WORD_CONTROL_RULE_MESSAGE] },
+        },
+      ],
+    });
+    expect(mockPrisma.automation.create).toHaveBeenCalledTimes(1);
   });
 
   it("imports nothing when a row names an unknown offer", async () => {

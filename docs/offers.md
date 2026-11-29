@@ -96,8 +96,10 @@ campaign stops them; pausing it does not, since their links went out.
 
 Instagram allows messages beyond the comment's private reply only within 24
 hours of the person's last button tap or DM. That is why a campaign with
-offers needs the opening DM: its tap opens the window. A link that went out
-without a tap or a DM (as the comment's private reply) starts no offer.
+offers needs the opening DM: its tap opens the window. A reply word typed in
+place of that tap (B7, [integrations](integrations.md)) is a DM and opens it
+just the same, so its link starts the offer as a tap's does. A link that went
+out without a tap or a DM (as the comment's private reply) starts no offer.
 Every offer message checks the window first, and the reminder is sent no
 later than 23.5 hours after the person's last tap or DM, so it may come a
 little earlier than the hours you set. A follow-up message switched on in the

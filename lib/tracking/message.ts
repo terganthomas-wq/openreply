@@ -113,6 +113,29 @@ export function buildSignupCallbackUrl(baseUrl?: string) {
   return `${resolveBaseUrl(baseUrl)}${SIGNUP_CALLBACK_PATH}`;
 }
 
+/**
+ * The text with each tracked link that is not in it yet added on a line of
+ * its own, in button order, each with the person's token (`?r=`) when one
+ * is given. For the link DM's links as text (B7) and for the text that goes
+ * out alone after Instagram refused the button message: a text without
+ * `{link}` then still carries every link.
+ */
+export function appendLinkLines(
+  text: string,
+  trackedLinks: MessageTrackedLink[] | undefined,
+  recipientToken?: string,
+  baseUrl?: string
+): string {
+  const missing: string[] = [];
+  for (const link of trackedLinks ?? []) {
+    const url = buildTrackedUrl(link.slug, baseUrl, recipientToken);
+    if (!text.includes(url) && !missing.includes(url)) missing.push(url);
+  }
+  if (missing.length === 0) return text;
+  const base = text.trimEnd();
+  return base ? `${base}\n${missing.join("\n")}` : missing.join("\n");
+}
+
 export function renderMessageWithTracking({
   message,
   commenterName,

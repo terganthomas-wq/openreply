@@ -86,7 +86,12 @@ route does it in the same request and asks Instagram nothing
   removed from the queue in any state but active. A job the worker runs at
   that moment loses its text in Redis, the worker sends nothing once it sees
   the unsend before the send, and at its end it removes the text from its own
-  data and from the DM log entries it wrote.
+  data and from the DM log entries it wrote. A reply word (B7) is answered by
+  a postback job of its own, `replyword_<account>_<mid>`, removed the same
+  way; it and every copy of it check the marker below before anything leads
+  to Instagram, so none sends the link, and a link that waited for an account
+  pause on its behalf is logged "Not sent: the person unsent the message".
+  It holds the DM's id, never its text.
 - The stored Meta notifications (`WebhookEvent`) of the last 30 days that hold
   the message lose its content: text, attachments, what it replied to. Its id
   and Meta's flags stay, so the messaging silence check still counts it, and

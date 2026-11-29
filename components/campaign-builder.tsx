@@ -16,6 +16,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useEffect, useEffectEvent, useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
+import KeywordInput from "@/components/keyword-input";
 import PostPicker from "@/components/post-picker";
 import CampaignPreview, { type PreviewTab } from "@/components/campaign-preview";
 import CampaignOffersSection, {
@@ -57,6 +58,21 @@ import {
   missingFollowRequestField,
   offerRuleViolated,
 } from "@/lib/campaigns/schema";
+import {
+  LINK_AS_TEXT_LENGTH_RULE_MESSAGE,
+  linkAsTextTooLong,
+  openingWithHintLength,
+  REPLY_WORD_CONTROL_RULE_MESSAGE,
+  REPLY_WORD_HINT_MAX,
+  REPLY_WORD_HINT_RULE_MESSAGE,
+  REPLY_WORD_MAX_LENGTH,
+  REPLY_WORD_OPENING_RULE_MESSAGE,
+  REPLY_WORDS_MAX,
+  REPLY_WORDS_RULE_MESSAGE,
+  replyWordIssue,
+  replyWordIssueMessage,
+  type ReplyWordIssue,
+} from "@/lib/conversation/reply-word";
 import { cleanCustomOrder, previewOffer } from "@/lib/offers/editor";
 import {
   OFFER_LATE_START_HOURS,
@@ -141,6 +157,10 @@ interface LoadedCampaign {
   offersEnabled?: boolean;
   offerIds?: string[];
   offerDelayHours?: number;
+  replyWordEnabled?: boolean;
+  replyWords?: string[];
+  replyWordHint?: string | null;
+  linkAsTextEnabled?: boolean;
 }
 
 interface CampaignBuilderProps {
@@ -220,6 +240,21 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
   );
   const [openingDmButtonLabel, setOpeningDmButtonLabel] = useState(
     BLANK_CAMPAIGN_TEXTS.openingDmButtonLabel
+  );
+  // B7: a typed word in place of the opening DM's button (Instagram on the
+  // web shows no buttons), with the hint the opening DM ends with.
+  const [replyWordEnabled, setReplyWordEnabled] = useState(
+    BLANK_CAMPAIGN_TEXTS.replyWordEnabled
+  );
+  const [replyWords, setReplyWords] = useState<string[]>(
+    BLANK_CAMPAIGN_TEXTS.replyWords
+  );
+  const [replyWordHint, setReplyWordHint] = useState(
+    BLANK_CAMPAIGN_TEXTS.replyWordHint
+  );
+  // B7: the link DM's links in its text as well.
+  const [linkAsTextEnabled, setLinkAsTextEnabled] = useState(
+    BLANK_CAMPAIGN_TEXTS.linkAsTextEnabled
   );
 
   const [dmMessage, setDmMessage] = useState(BLANK_CAMPAIGN_TEXTS.dmMessage);
@@ -370,6 +405,10 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         setOpeningDmEnabled(c.openingDmEnabled);
         setOpeningDmMessage(c.openingDmMessage ?? "");
         setOpeningDmButtonLabel(c.openingDmButtonLabel ?? "");
+        setReplyWordEnabled(c.replyWordEnabled ?? false);
+        setReplyWords(c.replyWords ?? []);
+        setReplyWordHint(c.replyWordHint ?? "");
+        setLinkAsTextEnabled(c.linkAsTextEnabled ?? false);
         setDmMessage(c.dmMessage);
         setLinkButtonLabel(c.linkButtonLabel ?? "Open link");
         setIsActive(c.isActive);
@@ -494,6 +533,14 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
       );
     if (fields.ignoreQuestionComments !== undefined)
       setIgnoreQuestionComments(fields.ignoreQuestionComments);
+    // B7. The reply word only counts with the opening DM, which saving
+    // checks; its words and hint come along either way.
+    if (fields.replyWordEnabled !== undefined)
+      setReplyWordEnabled(fields.replyWordEnabled);
+    if (fields.replyWords !== undefined) setReplyWords(fields.replyWords);
+    if (fields.replyWordHint !== undefined) setReplyWordHint(fields.replyWordHint);
+    if (fields.linkAsTextEnabled !== undefined)
+      setLinkAsTextEnabled(fields.linkAsTextEnabled);
   }
 
   // Prefill the editable fields from one queued import row: the cells it
@@ -618,6 +665,81 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
   // units of the text; without one it is a plain message.
   const dmTextMax = trackedDestinationUrl.trim() ? BUTTON_TEXT_MAX : DM_TEXT_MAX;
 
+  // B7: the reply word counts only with the opening DM it stands in for.
+  const replyWordOn = openingDmEnabled && replyWordEnabled;
+  // The links the link DM goes out with, as a save sends them.
+  const linkCount =
+    (trackedDestinationUrl.trim() ? 1 : 0) + (secondaryDestinationUrl.trim() ? 1 : 0);
+
+  // The hint the form proposes: it names the first word, in capitals.
+  function hintFor(word: string): string {
+    return t('No button? Just reply "{word}".', { word: word.toUpperCase() });
+  }
+
+  function toggleReplyWord() {
+    const on = !replyWordEnabled;
+    setReplyWordEnabled(on);
+    if (on && replyWords.length > 0 && !replyWordHint.trim()) {
+      setReplyWordHint(hintFor(replyWords[0]));
+    }
+  }
+
+  // The hint is proposed once a word exists, and never over one written.
+  function changeReplyWords(next: string[]) {
+    setReplyWords(next);
+    if (next.length > 0 && !replyWordHint.trim()) setReplyWordHint(hintFor(next[0]));
+  }
+
+  // B7: a reply word's problem, in the interface language.
+  function replyWordIssueText(issue: ReplyWordIssue): string {
+    switch (issue.code) {
+      case "opening":
+        return t(REPLY_WORD_OPENING_RULE_MESSAGE);
+      case "words":
+        return t(REPLY_WORDS_RULE_MESSAGE);
+      case "hint":
+        return t(REPLY_WORD_HINT_RULE_MESSAGE);
+      case "length":
+        return t("Opening DM and hint together are too long ({max} characters)", {
+          max: issue.max,
+        });
+    }
+  }
+
+  // A rule of the campaign API, which answers in English, in the interface
+  // language (B9, B7); null for any other message. A reply word that is a
+  // control word comes with the word itself after the rule.
+  function ruleText(message: string | undefined, error: unknown): string | null {
+    switch (message) {
+      case FOLLOW_PROMPT_RULE_MESSAGE:
+      case LINK_TEXT_RULE_MESSAGE:
+      case REPLY_WORD_OPENING_RULE_MESSAGE:
+      case REPLY_WORDS_RULE_MESSAGE:
+      case REPLY_WORD_HINT_RULE_MESSAGE:
+        return t(message);
+      case LINK_AS_TEXT_LENGTH_RULE_MESSAGE:
+        return t("The link DM with its links as text is too long ({max} characters)", {
+          max: BUTTON_TEXT_MAX,
+        });
+      case REPLY_WORD_CONTROL_RULE_MESSAGE: {
+        const word =
+          typeof error === "string" && error.startsWith(REPLY_WORD_CONTROL_RULE_MESSAGE)
+            ? error.slice(REPLY_WORD_CONTROL_RULE_MESSAGE.length)
+            : "";
+        return `${t(REPLY_WORD_CONTROL_RULE_MESSAGE)}${word}`;
+      }
+    }
+    if (
+      message ===
+      replyWordIssueMessage({ field: "replyWordHint", code: "length", max: BUTTON_TEXT_MAX })
+    ) {
+      return t("Opening DM and hint together are too long ({max} characters)", {
+        max: BUTTON_TEXT_MAX,
+      });
+    }
+    return null;
+  }
+
   function handlePostSelect(
     id: string,
     url?: string,
@@ -721,6 +843,23 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
       return setError(t("Offers need the opening DM: Instagram only allows them after the person taps a button."));
     if (offersEnabled && offerOrderMode === "custom" && customOfferIds.length === 0)
       return setError(t("Add at least one offer to the custom order, or use the default order."));
+    // B7: the API checks the same; whether a word is a control word of the
+    // workspace only the API knows.
+    const replyWordProblem = replyWordIssue({
+      replyWordEnabled: replyWordOn,
+      replyWords,
+      replyWordHint,
+      openingDmEnabled,
+      openingDmMessage,
+      openingDmButtonLabel,
+    });
+    if (replyWordProblem) return setError(replyWordIssueText(replyWordProblem));
+    if (linkAsTextTooLong({ linkAsTextEnabled, dmMessage }, linkCount))
+      return setError(
+        t("The link DM with its links as text is too long ({max} characters)", {
+          max: BUTTON_TEXT_MAX,
+        })
+      );
     // The API takes http(s) links only (webLink); said here in the
     // interface language instead of the API's English.
     if (
@@ -779,6 +918,11 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         offersEnabled && offerOrderMode === "custom" ? customOfferIds : [],
       // Kept with offers off too: it only applies while they are on.
       offerDelayHours,
+      // B7: the words and the hint go with the reply word only.
+      replyWordEnabled: replyWordOn,
+      replyWords: replyWordOn ? replyWords : [],
+      replyWordHint: replyWordOn ? replyWordHint.trim() || null : null,
+      linkAsTextEnabled,
       isActive: activeValue,
     };
 
@@ -836,20 +980,18 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         router.refresh();
       } else {
         // Surface the specific field that failed validation instead of a
-        // generic "Invalid input"; the rules on the texts (B9) in the
-        // interface language.
+        // generic "Invalid input"; the rules on the texts (B9) and the reply
+        // word (B7) in the interface language.
         const fieldErrors = data.details?.fieldErrors as
           | Record<string, string[]>
           | undefined;
         const firstField = fieldErrors && Object.keys(fieldErrors)[0];
         const firstError = firstField ? fieldErrors[firstField][0] : undefined;
         setError(
-          firstError === FOLLOW_PROMPT_RULE_MESSAGE ||
-            firstError === LINK_TEXT_RULE_MESSAGE
-            ? t(firstError)
-            : firstField
+          ruleText(firstError, data.error) ??
+            (firstField
               ? `${firstField}: ${firstError}`
-              : data.error ?? t("Failed to save campaign")
+              : data.error ?? t("Failed to save campaign"))
         );
         if (typeof window !== "undefined")
           window.scrollTo({ top: 0, behavior: "smooth" });
@@ -910,6 +1052,11 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         .map((m) => m.trim())
         .filter(Boolean),
       ignoreQuestionComments,
+      // B7: like the texts, the words and the hint stay with the switch off.
+      replyWordEnabled,
+      replyWords,
+      replyWordHint,
+      linkAsTextEnabled,
     };
   }
 
@@ -949,6 +1096,12 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         return t("Ignore comments with a question mark");
       case "offersEnabled":
         return t("Then offer a lead magnet");
+      case "replyWordEnabled":
+      case "replyWords":
+      case "replyWordHint":
+        return t("Reply word instead of the button");
+      case "linkAsTextEnabled":
+        return t("Also put the link into the message as text");
       default:
         return t("Default texts");
     }
@@ -1387,6 +1540,53 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                   onChange={setOpeningDmButtonLabel}
                   placeholder={t("Send me the link")}
                 />
+                {/* B7: a typed word in place of the button, for Instagram
+                    on the web. The hint goes below the opening DM's text. */}
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm text-foreground">
+                      {t("Reply word instead of the button")}
+                    </span>
+                    <Toggle
+                      on={replyWordEnabled}
+                      onToggle={toggleReplyWord}
+                      label={t("Reply word instead of the button")}
+                    />
+                  </div>
+                  <p className="text-xs text-muted">
+                    {t("Instagram on the web shows no buttons. People there can type this word instead.")}
+                  </p>
+                  {replyWordEnabled && (
+                    <div className="space-y-2">
+                      <p className="text-xs text-muted">{t("Reply words")}</p>
+                      {/* Words are the user's own: never translated. */}
+                      <KeywordInput
+                        keywords={replyWords}
+                        onChange={changeReplyWords}
+                        max={REPLY_WORDS_MAX}
+                        maxLength={REPLY_WORD_MAX_LENGTH}
+                      />
+                      <p className="text-xs text-muted">
+                        {t("Hint added to the opening DM")}
+                      </p>
+                      <textarea
+                        value={replyWordHint}
+                        onChange={(e) => setReplyWordHint(e.target.value)}
+                        rows={2}
+                        className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none resize-none"
+                        maxLength={REPLY_WORD_HINT_MAX}
+                      />
+                      {openingWithHintLength(openingDmMessage, replyWordHint) >
+                        BUTTON_TEXT_MAX && (
+                        <p className="text-xs text-error">
+                          {t("Opening DM and hint together are too long ({max} characters)", {
+                            max: BUTTON_TEXT_MAX,
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1507,6 +1707,24 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                   >
                     {t("+ Add A Second Link")}
                   </button>
+                )}
+                {/* B7: the links in the text as well; the buttons stay. */}
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+                  <span className="text-sm text-foreground">
+                    {t("Also put the link into the message as text")}
+                  </span>
+                  <Toggle
+                    on={linkAsTextEnabled}
+                    onToggle={() => setLinkAsTextEnabled(!linkAsTextEnabled)}
+                    label={t("Also put the link into the message as text")}
+                  />
+                </div>
+                {linkAsTextTooLong({ linkAsTextEnabled, dmMessage }, linkCount) && (
+                  <p className="text-xs text-error">
+                    {t("The link DM with its links as text is too long ({max} characters)", {
+                      max: BUTTON_TEXT_MAX,
+                    })}
+                  </p>
                 )}
               </div>
             ) : (
@@ -1630,7 +1848,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           <Section title={t("Default texts")}>
             <div className="space-y-3 rounded-lg border border-border p-3">
               <p className="text-xs text-muted">
-                {t("Saves the opening DM, both follow requests, the link DM text and button, the public replies and which of them are on, the question-mark filter and whether a lead magnet is offered after the link. Everything else, like keywords, post and link, is set per campaign.")}
+                {t("Saves the opening DM with its reply word, both follow requests, the link DM text and button and whether the link also goes in as text, the public replies and which of them are on, the question-mark filter and whether a lead magnet is offered after the link. Everything else, like keywords, post and link, is set per campaign.")}
               </p>
               <button
                 type="button"
@@ -1685,6 +1903,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
             openingDmEnabled={openingDmEnabled}
             openingDmMessage={openingDmMessage}
             openingDmButtonLabel={openingDmButtonLabel}
+            openingDmHint={replyWordOn ? replyWordHint : ""}
             revealMessage={dmMessage}
             hasLink={Boolean(trackedDestinationUrl.trim())}
             linkButtonLabel={linkButtonLabel || "Open link"}
@@ -1693,6 +1912,8 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
               secondLinkOpen && Boolean(secondaryDestinationUrl.trim())
             }
             secondLinkButtonLabel={secondaryButtonLabel || "Open link"}
+            secondLinkUrl={secondaryDestinationUrl.trim() || undefined}
+            linkAsText={linkAsTextEnabled}
             requireFollow={requireFollow}
             followPromptMessage={followPromptMessage}
             followPromptButtonLabel={followPromptButtonLabel || FOLLOW_BUTTON_FALLBACK}

@@ -27,6 +27,10 @@ const fieldHints: Record<string, string> = {
   offersEnabled: "Offer the workspace's lead magnets after the link (needs the opening DM).",
   offerIds: "Custom offer order. Empty: the workspace's default order.",
   offerDelayHours: "When the offer starts: 0 right after the link (default), or 22 for 22 hours after the person's tap or DM, while Instagram's 24-hour window is still open; then no reminder follows. No other value.",
+  replyWordEnabled: "A typed word stands in for the opening DM's button, which Instagram on the web does not show. Needs the opening DM, replyWords, and a replyWordHint or opening text that names one of them.",
+  replyWords: "1 to 5 words of at most 30 characters each; the whole DM must be one of them (case, punctuation and emoji do not count). Never a hand-off, stop or start word.",
+  replyWordHint: "Added below the opening DM's text, for example: No button? Just reply \"YES\". Opening DM and hint together at most 640 characters.",
+  linkAsTextEnabled: "The link DM's text also carries its links, each on its own line with the person's tracking token; the buttons stay.",
 };
 
 /**

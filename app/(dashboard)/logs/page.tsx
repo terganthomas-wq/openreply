@@ -10,6 +10,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useEffect, useState, useCallback } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import StatusBadge from "@/components/status-badge";
+import { logRowText } from "@/lib/conversation/reply-word";
 
 interface DmLog {
   id: string;
@@ -184,7 +185,9 @@ export default function LogsPage() {
                           {t("Message unsent")}
                         </span>
                       ) : (
-                        <span className="text-muted truncate block">{log.commentText}</span>
+                        <span className="text-muted truncate block">
+                          {logRowText(log.commentText, t)}
+                        </span>
                       )}
                     </td>
                     <td className="px-4 py-4 sm:px-6">

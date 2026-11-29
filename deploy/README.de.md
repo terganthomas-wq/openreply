@@ -252,7 +252,9 @@ zusätzlich eine E-Mail an `OPERATOR_EMAILS` (ohne die Variable keine).
 - Pro Kommentar gibt es genau eine automatische DM (private Antwort).
 - Bei Nicht-Followern landet die DM unter „Anfragen“.
 - Buttons in DMs („Ich folge dir ✅“, „Link öffnen“) zeigt Instagram nur in der
-  App, nicht im Browser.
+  App, nicht im Browser. Als Ersatz kann eine Kampagne ein Antwortwort nennen
+  und den Link zusätzlich als Text schicken (siehe *Ersatz für Buttons im
+  Browser*).
 - Hat eine Person die erste DM nicht beantwortet (im Test zusätzlich gelöscht),
   lehnt Meta weitere private Antworten an sie ab, auch unter anderen Beiträgen:
   Fehler 100 mit Untercode 2534025, „Der Kommentar ist für private Antworten
@@ -1046,7 +1048,7 @@ Nachricht prüft den Zustand direkt vor dem Senden:
 
 | Nachricht | abgemeldet | pausiert, weil du von Hand geantwortet hast | pausiert nach „Mensch“ oder von dir |
 | --- | --- | --- | --- |
-| Antwort auf etwas, das die Person selbst tut: DM auf einen Kommentar (auch im Sweep, beim Nachholen und von Hand), Link nach dem Button, Follow-Check, DM-Keyword, fortgesetzter Tipp nach einer Stille, „Ja, gerne!“ mit Bestätigungen und Karte, Bestätigung der Eintragung | nein | ja | wartet, solange das Fenster reicht, sonst nein |
+| Antwort auf etwas, das die Person selbst tut: DM auf einen Kommentar (auch im Sweep, beim Nachholen und von Hand), Link nach dem Button oder dem Antwortwort, Follow-Check, DM-Keyword, fortgesetzter Tipp nach einer Stille, „Ja, gerne!“ mit Bestätigungen und Karte, Bestätigung der Eintragung | nein | ja | wartet, solange das Fenster reicht, sonst nein |
 | Was das Tool von sich aus schickt: Angebot (auch der Start 22 Stunden später), Angebotsnachrichten, Erinnerung, Folgenachricht, Lese-Fallback | nein | wartet | wartet |
 
 - **Wartet:** Das 24-Stunden-Fenster zählt ab dem letzten Tippen oder der
@@ -1117,7 +1119,8 @@ mehr. Wenn du sie doch wieder möchtest, schreib mir einfach START.“ und
 „Super, dann bekommst du wieder Links und Angebote von mir 🙂“. Kein
 Vorschlag nennt eine Automatik. Pro Liste 1 bis 20 Wörter mit je höchstens
 40 Zeichen, kein Wort in zwei Listen, ein Wort darf kein ganzes Keyword
-einer Kampagne mit DM-Trigger sein (die Fehlermeldung nennt die Kampagne).
+einer Kampagne mit DM-Trigger und kein Antwortwort einer Kampagne sein (die
+Fehlermeldung nennt die Kampagne).
 Solange der laufende Worker die Funktion noch nicht kennt, sagt die Karte
 das.
 
@@ -1202,6 +1205,86 @@ nichts, *Kommentare* zeigt den Grund), „Automatik fortsetzen“, „Stopp“,
 „START“. Dann antwortest du dem Testkonto in der Instagram-App von Hand:
 Nach etwa 2 Minuten steht „would pause“ in der *Diagnose*. Höchstens etwa 7
 DMs pro Durchgang, über mindestens 90 Minuten verteilt.
+
+## Ersatz für Buttons im Browser
+
+Instagram zeigt Buttons in DMs nur in der App, nicht im Browser
+(instagram.com). Wer die erste DM dort liest, kann nicht auf den Button
+tippen, und die App-Prüfer testen vielleicht genau dort. Pro Kampagne gibt
+es deshalb zwei Schalter. Beide sind aus, bis du sie einschaltest; bei
+allen bestehenden Kampagnen sind sie aus. Details auf Englisch:
+`docs/integrations.md` (Felder der API) und `lib/conversation/reply-word.ts`.
+
+**Antwortwort als Ersatz für den Button** (bei der Eröffnungs-DM, nur mit
+Eröffnungs-DM). Du legst 1 bis 5 Wörter fest, etwa „ja“ und „ja bitte“, und
+einen Hinweis, der unter dem Text der Eröffnungs-DM steht. Sobald das erste
+Wort da ist, schlägt der Editor „Kein Button zu sehen? Antworte einfach mit
+„JA“.“ vor. Schreibt jemand als ganze Nachricht eines der Wörter, zählt das
+genau wie ein Tippen auf den Button seiner letzten Eröffnungs-DM:
+Follow-Gate, Meta-Pause, Link, Tag, Folgenachricht und Angebot laufen wie
+nach einem Tipp, und keine Kampagne beantwortet die DM über ihre Keywords.
+
+- Es zählt nur die ganze Nachricht, wie bei „Mensch“ und „Stopp“: Groß- und
+  Kleinschreibung, Satzzeichen und Emojis zählen nicht („JA!“, „ja 🙂“),
+  „Jacke“ und „Ja, aber erst morgen“ zählen nicht, Nachrichten über 40
+  Zeichen nie. Kommentare zählen nie; das Feld „Keywords“ bleibt, wie es ist.
+- Es zählt nur für die letzte Eröffnungs-DM der Person auf diesem Konto, von
+  welcher Kampagne auch immer, höchstens 7 Tage alt, und nur, wenn deren
+  Kampagne das Antwortwort eingeschaltet und seitdem keinen Link geschickt
+  hat (auch keinen, der gerade auf eine Meta-Pause wartet). Sonst ist es eine
+  ganz normale DM, die eine Kampagne mit DM-Trigger beantworten kann.
+- Zwei Antwortwörter derselben Person innerhalb einer Minute bringen einen
+  Link (Redis `replyword:<kampagne>:<person>`, 60 Sekunden). Kam der Link
+  bis dahin auf anderem Weg (Tipp, Lese-Fallback, DM-Keyword), geht keiner
+  mehr raus.
+- Im DM-Protokoll steht beim Link „(Antwortwort)“ statt „(Button-Tipp)“.
+- Für abgemeldete und pausierte Personen gilt dasselbe wie für einen Tipp
+  (Tabelle unter *Weg zu einem Menschen und Stopp-Wort*). Zieht die Person
+  das Wort zurück, geht nichts raus, auch nicht nach einer Pause. Kommt der
+  Auftrag erst nach Instagrams 24-Stunden-Fenster dran (etwa nach einem
+  Ausfall), fragt das Tool Instagram nichts mehr.
+- Ein Antwortwort darf kein Wort für einen Menschen, kein Stopp- und kein
+  Start-Wort sein; die Fehlermeldung nennt das Wort. Eröffnungs-DM und
+  Hinweis zusammen höchstens 640 Zeichen (`{username}` zählt als 30), und
+  der Hinweis oder die Eröffnungs-DM muss eines der Wörter nennen.
+- Nicht abgedeckt: der Button der Bitte ums Folgen (eine Kampagne mit
+  Follow-Gate bleibt im Browser nach der Bitte stehen), die Buttons der
+  Angebote und die Suche nach verlorenen Tipps nach einer Stille.
+- Im Browser lässt sich eine Nachrichtenanfrage nicht annehmen: Wer dem
+  Konto nicht folgt, sieht die erste DM dort nur als Anfrage und kann nicht
+  antworten. Im Browser also mit einem Konto testen, das dem Konto folgt.
+
+**Link zusätzlich als Text in die Nachricht** (bei der Link-DM). Die
+Link-DM enthält ihre Links zusätzlich als Text, jeden mit dem Kenncode der
+Person (`?r=…`, damit zählen ihre Klicks einmal), an der Stelle von
+`{link}` oder auf einer eigenen Zeile; die Buttons bleiben. Mit ihren Links
+darf die Link-DM höchstens 640 Zeichen lang werden (jeder Link zählt als
+80), sonst würde Instagram einen Link abschneiden.
+
+**Standardtexte.** Deutsch: beides aus, mit „ja“, „ja bitte“ und dem
+Hinweis oben für später. Englisch (der Demo-Workspace der App-Prüfung
+startet damit): Antwortwort „yes“ mit „No button? Just reply "YES".“ und
+Link als Text an. Standardtexte, die vor dieser Funktion gespeichert
+wurden, öffnen neue Kampagnen mit den Werten der Oberflächensprache (auf
+Deutsch also aus); über die API erstellte Kampagnen bekommen dann beides
+aus.
+
+**Behoben.** Lehnt Meta die Button-Nachricht ab, geht der Text allein raus.
+Der enthält jetzt immer jeden Link. Vorher fehlte bei einer Link-DM ohne
+`{link}` (so speichern der Import und die Anlage ohne Editor) der Hauptlink.
+
+**Ausrollen und Zurückrollen.** Bis „Worker now at …“ kennt der laufende
+Worker die Schalter nicht: kein Hinweis, kein Antwortwort (es ist dann eine
+normale DM), kein Link als Text. Nach einem Zurückrollen bleiben die
+Spalten stehen und werden nicht gelesen.
+
+**Testen** mit einer Testkampagne (Antwortwort und Link als Text an,
+Follow-Gate aus) und einem eigenen Testkonto, das dem Konto folgt: einen
+Kommentar schreiben, die erste DM im Browser auf instagram.com öffnen. Steht
+der Hinweis da? „ja“ antworten: Kommt der Link, und ist er als Text
+klickbar? Dasselbe in der App. Zwei bis drei DMs. Zeigt Instagram im
+Browser den Text der Button-Nachricht gar nicht, gibt es als Variante eine
+Eröffnungs-DM als reine Text-DM ohne Button (eine eigene Entscheidung).
 
 ## Zugangsdaten
 
@@ -1453,7 +1536,8 @@ während der Prüfung an. Ihr Code steht in `lib/review-login/`.
 **Was die Prüfer sehen.** Die erste Anmeldung legt einen eigenen
 Arbeitsbereich an, „Demo workspace“ (`Workspace.reviewDemo = true`). Er
 gehört der Prüfer-Adresse, ist ihr einziger und startet mit den englischen
-Standardtexten (ohne Folgen-Bitte und ohne Angebote, mit Fragen-Filter).
+Standardtexten (ohne Folgen-Bitte und ohne Angebote, mit Fragen-Filter,
+Antwortwort „YES“ und Link als Text, siehe *Ersatz für Buttons im Browser*).
 Die ganze Oberfläche ist für die Prüfer auf Englisch (sie können die Sprache
 selbst umstellen). Posteingang, Kommentare, Kampagnen, Angebote, Kontakte,
 DM-Protokolle, Überblick und Einstellungen funktionieren wie bei dir, aber

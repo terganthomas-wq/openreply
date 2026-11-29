@@ -171,6 +171,28 @@ describe("PUT /api/workspace/conversation-controls", () => {
     expect(mockPrisma.workspace.update).not.toHaveBeenCalled();
   });
 
+  // B7: nor a reply word of a campaign with the reply word on.
+  it("refuses a word that is a reply word of a campaign, and names the campaign", async () => {
+    mockPrisma.automation.findMany
+      .mockResolvedValueOnce([{ name: "Guide", keywords: ["GUIDE"] }])
+      .mockResolvedValueOnce([{ name: "Checkliste", replyWords: ["ja", "Start!"] }]);
+
+    const response = await put(saved);
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).issue).toEqual({
+      code: "reply_word_collision",
+      phrase: "start",
+      campaign: "Checkliste",
+    });
+    expect(mockPrisma.automation.findMany).toHaveBeenLastCalledWith({
+      where: { workspaceId: WORKSPACE, replyWordEnabled: true },
+      select: { name: true, replyWords: true },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(mockPrisma.workspace.update).not.toHaveBeenCalled();
+  });
+
   it("refuses a body that is not JSON", async () => {
     const response = await PUT(
       new NextRequest("https://dm.example.test/api/workspace/conversation-controls", {

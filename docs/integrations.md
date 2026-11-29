@@ -130,10 +130,10 @@ curl -X POST https://YOUR-DOMAIN/api/v1/campaigns \
 ```
 
 - **Defaults.** Every field the body leaves out takes the workspace's default
-  texts and switches (**Default texts** in the campaign editor): opening DM,
-  both follow requests, link DM and button, public replies, the question-mark
-  filter and the offers switch, exactly what a new campaign opens with in the
-  editor. A workspace that has none yet gets the built-in set of the
+  texts and switches (**Default texts** in the campaign editor): opening DM
+  with its reply word, both follow requests, link DM and button with the
+  links-as-text switch, public replies, the question-mark filter and the
+  offers switch, exactly what a new campaign opens with in the editor. A workspace that has none yet gets the built-in set of the
   installation's language (`DEFAULT_LOCALE`, German today) written once, as on
   the editor's first visit; in a language without a built-in set there are no
   defaults and the body must carry the texts (at least `dmMessage`). The
@@ -147,7 +147,9 @@ curl -X POST https://YOUR-DOMAIN/api/v1/campaigns \
 - **Link.** `trackedDestinationUrl` becomes the DM's tracked link button. As
   the editor does, a `dmMessage` without `{link}` gets ` {link}` appended:
   that is where the link goes when Instagram refuses the button and the text
-  is sent alone (the button DM itself never shows the token). Links
+  is sent alone (the button DM itself never shows the token). That text
+  carries every link in any case: one that is not in it gets a line of its
+  own. Links
   (`trackedDestinationUrl`, `secondaryDestinationUrl`, `postUrl`) must be
   full `http://` or `https://` addresses; `javascript:`, `data:`, `mailto:`
   and every other scheme are refused with a `400`.
@@ -167,6 +169,23 @@ curl -X POST https://YOUR-DOMAIN/api/v1/campaigns \
   offers that are not deleted); empty uses the workspace's default order.
   Offers need the opening DM: a body that switches the opening DM off while the
   defaults switch offers on must also send `"offersEnabled": false`.
+- **Reply word** (B7). Instagram on the web shows no buttons. With
+  `"replyWordEnabled": true` a DM that is only one of `replyWords` (1 to 5
+  words, each at most 30 characters, none twice; case, punctuation and emoji
+  do not count, and nothing over 40 characters) counts as a tap on this
+  campaign's opening DM button, when that is the person's latest opening DM
+  on the account (within 7 days) and the campaign has not sent its link
+  since. `replyWordHint`
+  (at most 300 characters) goes below the opening DM's text; it or the
+  opening text must name one of the words, and the two together keep within
+  640 characters, `{username}` counted as 30. It needs the opening DM, and
+  no word may be one of the workspace's hand-off, stop or start words (`400`
+  naming the word). `"linkAsTextEnabled": true` puts the link DM's links into
+  its text as well, each with the person's tracking token, while the buttons
+  stay; the text with its links (each counted as 80) must keep within 640
+  characters. All four are off unless the body or the workspace's defaults
+  set them (the English built-in defaults switch both on); `get_campaign`
+  returns them.
 - **Offer start.** `offerDelayHours` is `0`, the default (the offer follows
   the link), or `22`: the offer starts 22 hours after the person's tap or DM,
   while Instagram's 24-hour window is still open, and gets no reminder. Any

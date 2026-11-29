@@ -18,6 +18,11 @@
  */
 
 import { z } from "zod";
+import {
+  REPLY_WORD_HINT_MAX,
+  REPLY_WORD_MAX_LENGTH,
+  REPLY_WORDS_MAX,
+} from "@/lib/conversation/reply-word";
 import type { Locale } from "@/lib/i18n";
 import type { ImportRow } from "@/lib/import-queue";
 import {
@@ -95,7 +100,27 @@ export const campaignDefaultsSchema = z.object({
   ignoreQuestionComments: z.boolean(),
   // Weg 2: start the lead-magnet offers after the link.
   offersEnabled: z.boolean(),
+  // B7: a typed word in place of the opening DM's button, and the link DM's
+  // links in its text as well. The words and the hint are kept while the
+  // switch is off, like every text here. A word may be at most 30
+  // characters; the campaign's own rules (lib/conversation/reply-word.ts)
+  // apply where a campaign is saved.
+  replyWordEnabled: z.boolean(),
+  replyWords: z
+    .array(z.string().trim().min(1).pipe(utf16Max(REPLY_WORD_MAX_LENGTH)))
+    .max(REPLY_WORDS_MAX),
+  replyWordHint: text(REPLY_WORD_HINT_MAX),
+  linkAsTextEnabled: z.boolean(),
 });
+
+// The campaign fields added after defaults were first saved (B7): a saved
+// set without them takes them from the fill (parseMessageDefaults).
+const LATER_CAMPAIGN_FIELDS = [
+  "replyWordEnabled",
+  "replyWords",
+  "replyWordHint",
+  "linkAsTextEnabled",
+] as const;
 
 // The fields of an offer's defaults, before the rules across fields, so that
 // an update can take any of them on its own.
@@ -168,12 +193,17 @@ export const messageDefaultsSchema = z.object({
 
 /**
  * Saved defaults as they may be stored: from before the sign-up message and
- * its tag template existed, they lack both. Everything else is checked as
- * strictly as before.
+ * its tag template existed, they lack both, and from before the reply word
+ * (B7) its four fields. Everything else is checked as strictly as before.
  */
 const savedMessageDefaultsSchema = z.object({
   version: z.literal(MESSAGE_DEFAULTS_VERSION),
-  campaign: campaignDefaultsSchema,
+  campaign: campaignDefaultsSchema.partial({
+    replyWordEnabled: true,
+    replyWords: true,
+    replyWordHint: true,
+    linkAsTextEnabled: true,
+  }),
   offer: offerDefaultsFields
     .extend({
       signupMessage: offerDefaultsFields.shape.signupMessage.optional(),
@@ -222,12 +252,14 @@ export function mergeMessageDefaults(
 /**
  * Stored or received defaults, or null when they are missing or invalid.
  *
- * Defaults saved before the sign-up message and its tag template existed
- * still read: what they lack comes from `fill`, which the defaults route
- * passes as the built-in set of the reader's language (so a German
- * workspace's new offers get the German confirmation and "{name}
- * eingetragen"), else the empty defaults. Read once more, filled defaults
- * are complete and need no fill.
+ * Defaults saved before the sign-up message and its tag template existed,
+ * or before the reply word (B7), still read: what they lack comes from
+ * `fill`, which the defaults route passes as the built-in set of the
+ * reader's language (so a German workspace's new offers get the German
+ * confirmation and "{name} eingetragen", and its new campaigns the reply
+ * word off), else the empty defaults (everything of B7 off, as
+ * lib/campaigns/create.ts reads them). Read once more, filled defaults are
+ * complete and need no fill.
  */
 export function parseMessageDefaults(
   value: unknown,
@@ -235,9 +267,16 @@ export function parseMessageDefaults(
 ): MessageDefaults | null {
   const parsed = savedMessageDefaultsSchema.safeParse(value);
   if (!parsed.success) return null;
-  const { offer } = parsed.data;
+  const { campaign, offer } = parsed.data;
   return {
     ...parsed.data,
+    campaign: {
+      ...campaign,
+      replyWordEnabled: campaign.replyWordEnabled ?? fill.campaign.replyWordEnabled,
+      replyWords: campaign.replyWords ?? [...fill.campaign.replyWords],
+      replyWordHint: campaign.replyWordHint ?? fill.campaign.replyWordHint,
+      linkAsTextEnabled: campaign.linkAsTextEnabled ?? fill.campaign.linkAsTextEnabled,
+    },
     offer: {
       ...offer,
       signupMessage: offer.signupMessage ?? fill.offer.signupMessage,
@@ -257,8 +296,15 @@ export function parseMessageDefaults(
  */
 export function lacksLaterDefaults(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
-  const offer = (value as { offer?: unknown }).offer;
+  const { campaign, offer } = value as { campaign?: unknown; offer?: unknown };
   if (typeof offer !== "object" || offer === null) return false;
+  if (
+    typeof campaign === "object" &&
+    campaign !== null &&
+    LATER_CAMPAIGN_FIELDS.some((field) => !(field in campaign))
+  ) {
+    return true;
+  }
   const templates = (offer as { tagTemplates?: unknown }).tagTemplates;
   return (
     !("signupMessage" in offer) ||
@@ -292,6 +338,10 @@ export const EMPTY_MESSAGE_DEFAULTS: MessageDefaults = {
     publicReplyMessages: [],
     ignoreQuestionComments: true,
     offersEnabled: false,
+    replyWordEnabled: false,
+    replyWords: [],
+    replyWordHint: "",
+    linkAsTextEnabled: false,
   },
   offer: {
     offerMessages: [],
@@ -330,7 +380,10 @@ export const EMPTY_MESSAGE_DEFAULTS: MessageDefaults = {
  * one an English-language workspace without saved defaults gets. It has the
  * follow request and the offers switched off: a reviewer's own test campaign
  * then shows no follow-gating and answers within seconds, without the
- * follow re-checks. The texts stay in it for whoever switches them on. Every
+ * follow re-checks. The texts stay in it for whoever switches them on. It
+ * has the reply word "YES" and the links as text switched on (B7):
+ * Instagram's website shows no buttons, so a reviewer testing there types
+ * the word and gets the link as text. German keeps both off. Every
  * text is true as it stands: the DM goes out before the public reply, so
  * "I've sent you a message" holds, and no reply says a link was sent.
  */
@@ -363,6 +416,11 @@ export const BUILT_IN_MESSAGE_DEFAULTS: Partial<
       ],
       ignoreQuestionComments: true,
       offersEnabled: true,
+      // B7 off; the words and the hint wait for whoever switches it on.
+      replyWordEnabled: false,
+      replyWords: ["ja", "ja bitte"],
+      replyWordHint: "Kein Button zu sehen? Antworte einfach mit „JA“.",
+      linkAsTextEnabled: false,
     },
     offer: {
       offerMessages: [
@@ -414,6 +472,12 @@ export const BUILT_IN_MESSAGE_DEFAULTS: Partial<
       ],
       ignoreQuestionComments: true,
       offersEnabled: false,
+      // B7 on: a reviewer on Instagram's website sees no buttons, so the
+      // opening DM names "YES", and the link DM shows its link as text too.
+      replyWordEnabled: true,
+      replyWords: ["yes"],
+      replyWordHint: 'No button? Just reply "YES".',
+      linkAsTextEnabled: true,
     },
     offer: {
       offerMessages: [

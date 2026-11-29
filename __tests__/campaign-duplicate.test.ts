@@ -56,6 +56,11 @@ const sourceCampaign = {
   offerIds: ["offer_2", "offer_1"],
   // The offer starts 22 hours after the link.
   offerDelayHours: 22,
+  // B7: the reply word in place of the opening DM's button, and the links as text.
+  replyWordEnabled: true,
+  replyWords: ["ja", "ja bitte"],
+  replyWordHint: "Kein Button zu sehen? Antworte einfach mit „JA“.",
+  linkAsTextEnabled: true,
   createdAt: new Date("2026-05-01T00:00:00.000Z"),
   updatedAt: new Date("2026-05-20T00:00:00.000Z"),
   trackedLinks: [

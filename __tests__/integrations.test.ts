@@ -229,6 +229,13 @@ describe("read-only MCP and REST", () => {
     expect(state.campaigns.findMany.mock.calls[0][0].select.offerDelayHours).toBe(true);
     expect(state.campaigns.findFirst.mock.calls[0][0].select.offerDelayHours).toBe(true);
   });
+  it("returns the reply word and the links as text (B7)", async () => {
+    const b7 = { replyWordEnabled: true, replyWords: ["yes"], replyWordHint: 'No button? Just reply "YES".', linkAsTextEnabled: true };
+    state.campaigns.findFirst.mockResolvedValue({ id: "campaign", ...b7, trackedLinks: [] });
+    expect(await getCampaign(context, "campaign")).toMatchObject(b7);
+    const { select } = state.campaigns.findFirst.mock.calls[0][0];
+    expect(Object.fromEntries(Object.keys(b7).map(field => [field, select[field]]))).toEqual(Object.fromEntries(Object.keys(b7).map(field => [field, true])));
+  });
   it("does not leak foreign campaigns or invent missing links", async () => {
     state.campaigns.findFirst.mockResolvedValue(null);
     await expect(getCampaign(context, "foreign")).rejects.toMatchObject({ status: 404 });
@@ -526,6 +533,30 @@ describe("creating campaigns (campaigns:write)", () => {
     expect(property).not.toHaveProperty("default");
     expect(property.description).toContain("22");
     expect(tool.inputSchema.required).toEqual(["name"]);
+  });
+
+  // B7: the strict schema takes the four fields, with the same rules.
+  it("takes the reply word and the links as text, off by default, and refuses the reply word without the opening DM", async () => {
+    expect((await restCreate(post(reel))).status).toBe(201);
+    // The German defaults keep both off.
+    expect(created()).toMatchObject({ replyWordEnabled: false, replyWords: [], replyWordHint: null, linkAsTextEnabled: false });
+
+    const word = { replyWordEnabled: true, replyWords: ["ja"], replyWordHint: "Kein Button? Schreib JA.", linkAsTextEnabled: true };
+    expect((await restCreate(post({ ...reel, ...word }))).status).toBe(201);
+    expect(created(1)).toMatchObject(word);
+
+    const response = await restCreate(post({ ...reel, ...word, openingDmEnabled: false, offersEnabled: false }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Invalid campaign: replyWordEnabled: A reply word needs the opening DM" });
+    const called = await (await mcp(callCreate(12, { ...reel, ...word, replyWords: ["stop"], replyWordHint: "Reply stop" }))).json();
+    expect(called.result).toEqual({ isError: true, content: [{ type: "text", text: "A reply word must not be a hand-off, stop or start word: “stop”" }] });
+    expect(state.campaigns.create).toHaveBeenCalledTimes(2);
+
+    const listed = await (await mcp(request({ jsonrpc: "2.0", id: 13, method: "tools/list" }))).json();
+    const tool = listed.result.tools.find((entry: { name: string }) => entry.name === "create_campaign");
+    for (const field of Object.keys(word)) {
+      expect(tool.inputSchema.properties[field].description, field).toBeTruthy();
+    }
   });
 
   it("answers a create-only key with its campaign but lets it read nothing else", async () => {

@@ -22,14 +22,19 @@ outgoing messages, button text, imported CSV data, or Instagram content. An
 unsaved campaign stays in the editor when switching languages. Default outgoing
 message content retains its original values in both languages.
 
-New campaigns open with the workspace's default texts: the opening DM, both
-follow requests, the link DM and its button, the public replies, the
-question-mark filter and whether a lead magnet is offered after the link. A
-workspace without them gets the built-in set of the interface language once,
-the first time someone opens a new campaign. German and English have one
-(generic texts, German with "du", no brand copy). The English set is the one
-the app review's demo workspace starts with ([review-login.md](review-login.md)):
-no follow request and no offers, the question filter on. In the other
+New campaigns open with the workspace's default texts: the opening DM with
+its reply word, both follow requests, the link DM and its button and whether
+its links also go in as text, the public replies, the question-mark filter
+and whether a lead magnet is offered after the link. A workspace without them
+gets the built-in set of the interface language once, the first time someone
+opens a new campaign. German and English have one (generic texts, German
+with "du", no brand copy). The English set is the one the app review's demo
+workspace starts with ([review-login.md](review-login.md)): no follow request
+and no offers, the question filter on, the reply word "yes" and the links as
+text on (Instagram on the web shows no buttons). German has both off, with
+the words "ja" and "ja bitte" and a hint ready. Defaults saved before the
+reply word existed open new campaigns with it as the interface language's
+built-in set has it, and campaigns created through the API with it off. In the other
 languages the editor opens blank until an owner or admin uses **Save these
 texts as defaults for new campaigns**. From then on the texts belong to the workspace and stay as they
 are when anyone changes the interface language; **Reset to built-in

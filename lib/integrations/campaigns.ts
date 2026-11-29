@@ -37,6 +37,8 @@ async function readCampaign(workspaceId: string, id: string) {
       publicReplyMessages: true, ignoreQuestionComments: true,
       followPromptRetryMessage: true, followPromptRetryButtonLabel: true,
       deliveryTag: true, offersEnabled: true, offerIds: true,
+      // B7: the reply word in place of the opening DM's button, and the links as text.
+      replyWordEnabled: true, replyWords: true, replyWordHint: true, linkAsTextEnabled: true,
       trackedLinks: {
         where: { workspaceId }, orderBy: TRACKED_LINK_ORDER,
         select: { destinationUrl: true, label: true, position: true },

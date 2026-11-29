@@ -14,6 +14,10 @@ const { mockPrisma, mockSyncCampaignLinks } = vi.hoisted(() => {
     workspace: {
       findUnique: vi.fn(),
     },
+    // B7: the links a save leaves, for the links as text.
+    trackedLink: {
+      findMany: vi.fn(),
+    },
     offer: {
       count: vi.fn(),
     },
@@ -44,6 +48,13 @@ vi.mock("@/lib/campaigns/links", async (importOriginal) => ({
 }));
 
 import { PATCH, POST } from "../app/api/automations/route";
+import { getCurrentWorkspaceContext } from "@/lib/workspace-access";
+import {
+  LINK_AS_TEXT_LENGTH_RULE_MESSAGE,
+  REPLY_WORD_CONTROL_RULE_MESSAGE,
+  REPLY_WORD_HINT_RULE_MESSAGE,
+  REPLY_WORD_OPENING_RULE_MESSAGE,
+} from "../lib/conversation/reply-word";
 import {
   FOLLOW_PROMPT_RULE_MESSAGE,
   LINK_TEXT_RULE_MESSAGE,
@@ -827,5 +838,145 @@ describe("PATCH /api/automations", () => {
       mockPrisma,
       expect.objectContaining({ primaryUrl: undefined, secondaryUrl: "" })
     );
+  });
+});
+
+// B7 (Meta submission plan, part B): the reply word and the links as text,
+// checked on the campaign as the update leaves it.
+describe("PATCH /api/automations, the reply word and the links as text (B7)", () => {
+  const withWord = {
+    ...legacyRow,
+    openingDmButtonLabel: "Ja, schick sie mir",
+    replyWordEnabled: true,
+    replyWords: ["ja"],
+    replyWordHint: "Kein Button? Schreib JA.",
+    linkAsTextEnabled: false,
+  };
+
+  beforeEach(() => {
+    mockPrisma.trackedLink.findMany.mockResolvedValue([]);
+  });
+
+  it("switches the reply word off with the opening DM and keeps no words or hint", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+    const response = await PATCH(patchRequest({ openingDmEnabled: false }));
+
+    expect(response.status).toBe(200);
+    expect(updateData()).toMatchObject({
+      openingDmEnabled: false,
+      replyWordEnabled: false,
+      replyWords: [],
+      replyWordHint: null,
+    });
+  });
+
+  it("switches the reply word on for a campaign with a complete opening DM", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...legacyRow, openingDmButtonLabel: "Ja, schick sie mir" });
+    vi.mocked(getCurrentWorkspaceContext).mockResolvedValueOnce({
+      workspaceId: "workspace_123",
+      role: "OWNER",
+      workspace: { conversationControls: null },
+    } as never);
+
+    const response = await PATCH(
+      patchRequest({ replyWordEnabled: true, replyWords: ["ja", "ja bitte"], replyWordHint: " Schreib JA. " })
+    );
+
+    expect(response.status).toBe(200);
+    expect(updateData()).toMatchObject({
+      replyWordEnabled: true,
+      replyWords: ["ja", "ja bitte"],
+      replyWordHint: "Schreib JA.",
+    });
+  });
+
+  it("refuses the reply word without the opening DM", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...legacyRow,
+      openingDmEnabled: false,
+      openingDmMessage: null,
+      openingDmButtonLabel: null,
+    });
+
+    const response = await PATCH(
+      patchRequest({ replyWordEnabled: true, replyWords: ["ja"], replyWordHint: "Schreib JA" })
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).details.fieldErrors).toEqual({
+      replyWordEnabled: [REPLY_WORD_OPENING_RULE_MESSAGE],
+    });
+    expect(mockPrisma.automation.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses an opening DM that the hint no longer fits under, and a hint that names no word", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+    const tooLong = await PATCH(patchRequest({ openingDmMessage: "x".repeat(620) }));
+    expect(tooLong.status).toBe(400);
+    expect((await tooLong.json()).details.fieldErrors).toEqual({
+      replyWordHint: ["Opening DM and hint together are too long (640 characters)"],
+    });
+
+    const noWord = await PATCH(patchRequest({ replyWordHint: "Schreib einfach" }));
+    expect(noWord.status).toBe(400);
+    expect((await noWord.json()).details.fieldErrors).toEqual({
+      replyWordHint: [REPLY_WORD_HINT_RULE_MESSAGE],
+    });
+    expect(mockPrisma.automation.update).not.toHaveBeenCalled();
+  });
+
+  it("lets a bare on/off toggle through whatever the stored reply word says", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...withWord, replyWordHint: "names nothing" });
+
+    const response = await PATCH(patchRequest({ isActive: false }));
+
+    expect(response.status).toBe(200);
+    expect(updateData()).toEqual({ isActive: false });
+  });
+
+  it("refuses a reply word that is one of the workspace's control words, naming it", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+    vi.mocked(getCurrentWorkspaceContext).mockResolvedValueOnce({
+      workspaceId: "workspace_123",
+      role: "OWNER",
+      workspace: { conversationControls: null },
+    } as never);
+
+    const response = await PATCH(
+      patchRequest({ replyWords: ["ja", "Abmelden"], replyWordHint: "Schreib JA" })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      success: false,
+      error: "A reply word must not be a hand-off, stop or start word: “Abmelden”",
+      details: { formErrors: [], fieldErrors: { replyWords: [REPLY_WORD_CONTROL_RULE_MESSAGE] } },
+    });
+    expect(mockPrisma.automation.update).not.toHaveBeenCalled();
+  });
+
+  it("counts the links the save leaves for the links as text", async () => {
+    // {link} becomes the first link, the second gets its own line.
+    const dmMessage = `${"x".repeat(640 - 80 - 81 + 1)}{link}`;
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...legacyRow, dmMessage });
+    mockPrisma.trackedLink.findMany.mockResolvedValue([{ id: "link_1" }, { id: "link_2" }]);
+
+    const refused = await PATCH(patchRequest({ linkAsTextEnabled: true }));
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).details.fieldErrors).toEqual({
+      dmMessage: [LINK_AS_TEXT_LENGTH_RULE_MESSAGE],
+    });
+    expect(mockPrisma.trackedLink.findMany).toHaveBeenCalledWith({
+      where: { automationId: "automation_123" },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+
+    // The same save that removes the second link fits.
+    const saved = await PATCH(patchRequest({ linkAsTextEnabled: true, secondaryDestinationUrl: "" }));
+    expect(saved.status).toBe(200);
+    expect(updateData()).toMatchObject({ linkAsTextEnabled: true });
   });
 });
