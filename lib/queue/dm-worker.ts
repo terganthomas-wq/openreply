@@ -2165,8 +2165,9 @@ async function recordUnansweredTap(job: Job<ProcessPostbackJob>): Promise<void> 
  * twice). A read fallback is the app's own message and waits the same way
  * during any pause. A stop, or a pause that outlasts the window, ends it: a
  * link that waited for an account pause is logged FAILED with the reason. A
- * real tap kept back is still recorded with its time: it opened the window.
- * Nothing here calls Meta.
+ * real tap kept back is still recorded with its time: it opened the window;
+ * a stop found only in the opt-out record marks that contact too. Nothing
+ * here calls Meta.
  */
 async function tapKeptBack({
   job,
@@ -2209,12 +2210,29 @@ async function tapKeptBack({
   if (decision.action === "send") return false;
 
   if (!fallback && !job.data.followRecheck) {
-    await ensureContactSafe({
+    const recorded = await ensureContactSafe({
       workspaceId: automation.workspaceId,
       instagramAccountId: automation.instagramAccountId,
       igsid: userId,
       interactionAt: new Date(tapTime(job)),
     });
+    // A stop known only from the person's opt-out record (their contact was
+    // deleted, or they had none on this account row): the contact this tap
+    // just recorded shows it too (plan S7 amendment B). Only then one more
+    // lookup, which marks it. Best effort: the tap stays unanswered either way.
+    if (block.kind === "stopped" && recorded && !recorded.automationStoppedAt) {
+      await personBlock({
+        contact: recorded,
+        workspaceId: automation.workspaceId,
+        businessInstagramId: instagramAccountId,
+        igsid: userId,
+      }).catch((error) =>
+        console.error(
+          "[DM Worker] Could not mark the tapper's new contact opted out:",
+          formatError(error)
+        )
+      );
+    }
   }
   if (decision.action === "hold") {
     await queueHeldCopy({

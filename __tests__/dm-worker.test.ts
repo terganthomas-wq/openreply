@@ -7253,6 +7253,35 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
       expect(mockMatchKeywords).not.toHaveBeenCalled();
     });
 
+    // S7 review: the confirmation is a new automated send, so it checks
+    // Instagram's window before anything that leads to Meta.
+    it("sends no confirmation once the window from the DM has closed (a job that runs late), and records the stop all the same", async () => {
+      const late = NOW - 25 * HOUR;
+      contact({ lastInteractionAt: new Date(late) });
+
+      await getProcessor()(dm("Stopp", { receivedAt: late }));
+
+      expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: [expect.objectContaining({ stoppedAt: new Date(late) })] })
+      );
+      expect(anySends()).toBe(0);
+      expect(mockDecryptToken).not.toHaveBeenCalled();
+      expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+      expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+      expect(redis.pttl("control_ack:ig_account_row_1:commenter_999:stop")).toBe(-2);
+      expect(mockMatchKeywords).not.toHaveBeenCalled();
+    });
+
+    it("counts the window for the confirmation from a later tap or DM of the person", async () => {
+      const late = NOW - 25 * HOUR;
+      contact({ lastInteractionAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(dm("Stopp", { receivedAt: late }));
+
+      expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendDirectMessage.mock.calls[0][3]).toBe(PREFILL_CONFIRMATIONS.de.stop);
+    });
+
     it("logs a confirmation Instagram refuses and never sends it again", async () => {
       mockSendDirectMessage.mockRejectedValueOnce(
         new MetaApiError(10, undefined, undefined, "(#10) This message is sent outside of allowed window.")
@@ -7446,6 +7475,51 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
       expect(anySends()).toBe(0);
       expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
       expect(mockPrisma.postbackDelivery.create).not.toHaveBeenCalled();
+    });
+
+    // S7 review (plan amendment B): the contact a tap records for someone
+    // known only by an opt-out record shows the stop as well.
+    it("of someone known only by an opt-out record sends nothing and marks the contact it records opted out", async () => {
+      const stoppedAt = new Date(NOW - 30 * 24 * HOUR);
+      mockPrisma.contact.findUnique.mockResolvedValue(null);
+      mockPrisma.contact.upsert.mockResolvedValue({
+        id: "contact_new",
+        username: null,
+        lastInteractionAt: new Date(TAPPED),
+        automationPausedUntil: null,
+        automationPauseReason: null,
+        automationStoppedAt: null,
+      });
+      mockPrisma.conversationOptOut.findUnique.mockResolvedValue({ stoppedAt });
+      mockPrisma.workspace.findUnique.mockResolvedValue({ conversationControls: null });
+
+      await getProcessor()(tapJob());
+
+      expect(anySends()).toBe(0);
+      expect(mockGetUserFollowStatus).not.toHaveBeenCalled();
+      expect(mockPrisma.contact.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ create: expect.objectContaining({ lastInteractionAt: new Date(TAPPED) }) })
+      );
+      expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith({
+        where: { id: "contact_new", automationStoppedAt: null },
+        data: { automationStoppedAt: stoppedAt },
+      });
+      expect(mockPrisma.contactTag.createMany).toHaveBeenCalledWith({
+        data: [{ workspaceId: "workspace_123", contactId: "contact_new", tag: "Abgemeldet" }],
+        skipDuplicates: true,
+      });
+    });
+
+    it("of a stopped contact looks for no opt-out record and marks nothing again", async () => {
+      contact({ automationStoppedAt: new Date(NOW - HOUR) });
+
+      await getProcessor()(tapJob());
+
+      expect(anySends()).toBe(0);
+      expect(mockPrisma.conversationOptOut.findUnique).not.toHaveBeenCalled();
+      expect(mockPrisma.contact.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ automationStoppedAt: expect.anything() }) })
+      );
     });
 
     it("settles a link that waited for the account's pause FAILED with the reason", async () => {

@@ -74,14 +74,15 @@ to campaigns).
 
 **The confirmation** goes out only if the workspace saved a text for that
 word, and only while the state is still what the word made it. It is a plain
-DM, a direct answer inside the window the person's DM just opened: at most
-one per person and word in 10 minutes (Redis
-`control_ack:<account row>:<person>:<word>`, expiring with the 10 minutes),
-counted in the monthly DMs, claimed per message, so a retry or a redelivered
-webhook sends none. While the account is paused for a Meta request limit, it
-waits for the pause as a copy of the message job, as long as the window from
-the DM allows it. A refusal is logged ("Confirmation of a … word not sent")
-and never tried again.
+DM, a direct answer inside the window the person's DM just opened; a job
+that runs after that window closed (counted from the DM or a later tap or
+DM of the person) asks Meta nothing. At most one per person and word in 10
+minutes (Redis `control_ack:<account row>:<person>:<word>`, expiring with
+the 10 minutes), counted in the monthly DMs, claimed per message, so a retry
+or a redelivered webhook sends none. While the account is paused for a Meta
+request limit, it waits for the pause as a copy of the message job, as long
+as the window from the DM allows it. A refusal is logged ("Confirmation of a
+… word not sent") and never tried again.
 
 **In standby** (another app is the conversation's primary receiver, Meta's
 Handover Protocol): the webhook route queues text DMs from `standby` as jobs
@@ -151,10 +152,13 @@ Instagram business id (`InstagramAccount.instagramId`, stable across
 reconnects) and `hashRecipientId(igsid)`, a keyed hash, never the Instagram
 id. Every send looks it up (one unique lookup) when the contact shows no
 stop; a hit counts as stopped and seeds the contact again (its stop time and
-the stop tag), so Contacts shows "Opted out" again after a reconnect. The
-record is deleted with its workspace, by a start word and by "Lift opt-out".
-Deleting a contact keeps it, so someone who asked for no more messages stays
-opted out if they comment again.
+the stop tag), so Contacts shows "Opted out" again after a reconnect once
+anything would be sent to the person (a keyword comment, a tap on a button,
+a DM keyword; a tap also marks the contact it records for someone who had
+none). The Inbox reads the records directly. The record is deleted with its
+workspace, by a start word and by "Lift opt-out". Deleting a contact keeps
+it, so someone who asked for no more messages stays opted out if they
+comment again.
 
 The hash is keyed with `NEXTAUTH_SECRET`. That secret must never change: with
 a new one every record would stop matching.

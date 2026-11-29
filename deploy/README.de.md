@@ -1023,8 +1023,10 @@ DM-Protokoll steht nichts dazu.
 - Die Bestätigung geht nur raus, wenn du für dieses Wort einen Text
   gespeichert hast: höchstens eine pro Person und Wort in 10 Minuten, sie
   zählt zu den DMs im Monat, und eine Meta-Pause wartet sie ab, solange das
-  24-Stunden-Fenster der DM reicht. Lehnt Meta sie ab, steht das in der
-  *Diagnose*, und sie kommt nicht noch einmal.
+  24-Stunden-Fenster der DM reicht. Kommt der Worker erst dran, wenn dieses
+  Fenster schon zu ist (etwa nach einem Ausfall), geht keine raus, und Meta
+  wird nicht gefragt. Lehnt Meta sie ab, steht das in der *Diagnose*, und
+  sie kommt nicht noch einmal.
 - Kommt die DM im „Standby“ an, weil gerade eine andere App das Gespräch
   bekommt (Unterhaltungs-Weiterleitung in der Business Suite), gilt das Wort
   trotzdem: Zustand, Tag, Aufräumen und E-Mail ja, aber keine Bestätigung
@@ -1059,11 +1061,13 @@ Nachricht prüft den Zustand direkt vor dem Senden:
 **Abmeldungen überstehen das Trennen.** Kontakte hängen am Konto und gehen
 beim Trennen mit. Deshalb speichert das Tool jede Abmeldung zusätzlich in
 einer eigenen Tabelle (`ConversationOptOut`): Workspace, Instagram-Kennung
-des Geschäftskontos und ein Prüfwert der Person (mit einem geheimen Schlüssel
-gebildet, nicht umkehrbar), nie ihre Instagram-ID. Nach dem Neu-Verbinden oder nach dem Löschen eines Kontakts
-bleibt die Person so abgemeldet, und ihr Kontakt zeigt „Abgemeldet“ wieder,
-sobald sie das nächste Mal kommentiert, tippt oder schreibt. Gelöscht wird
-der Eintrag mit dem Workspace, durch ein Start-Wort und durch „Abmeldung
+des Geschäftskontos und ein Prüfwert der Person (mit einem geheimen
+Schlüssel gebildet, nicht umkehrbar), nie ihre Instagram-ID. Nach dem
+Neu-Verbinden oder nach dem Löschen eines Kontakts bleibt die Person so
+abgemeldet. Das *Postfach* zeigt das sofort; ihr Kontakt zeigt „Abgemeldet“
+wieder, sobald das Tool ihr wieder etwas schicken würde, etwa nach einem
+Kommentar mit Keyword oder einem Tippen auf einen Button. Gelöscht wird der
+Eintrag mit dem Workspace, durch ein Start-Wort und durch „Abmeldung
 aufheben“. Der Prüfwert hängt an `NEXTAUTH_SECRET`: Das darf sich nie
 ändern, sonst greift keine Abmeldung mehr.
 

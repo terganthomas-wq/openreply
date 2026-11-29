@@ -18,12 +18,13 @@
  *    at most one per person a day.
  * 3. The confirmation, only if the workspace saved a text for this word and
  *    the state is still what the word made it: one plain DM, a direct answer
- *    inside the window the person's DM just opened. At most one per person
- *    and word in 10 minutes (a Redis key, 10 minutes), counted in the monthly
- *    DMs and claimed per message (a retry or a redelivery sends none). While
- *    the account is paused for a Meta limit it waits for the pause, as a DM
- *    answer does. A refusal is logged and never tried again. No DM log row:
- *    those belong to campaigns.
+ *    inside the window the person's DM just opened (checked before anything
+ *    leads to Meta, so a job that runs late asks nothing). At most one per
+ *    person and word in 10 minutes (a Redis key, 10 minutes), counted in the
+ *    monthly DMs and claimed per message (a retry or a redelivery sends
+ *    none). While the account is paused for a Meta limit it waits for the
+ *    pause, as a DM answer does. A refusal is logged and never tried again.
+ *    No DM log row: those belong to campaigns.
  *
  * A DM in `standby` (another app receives the conversation) records the
  * state and sends the e-mail, never a confirmation.
@@ -52,6 +53,7 @@ import {
   releaseWorkspaceDMReservation,
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
+import { withinWindow } from "@/lib/offers/schedule";
 import { sendHandoffMail } from "@/lib/ops/handoff-mail";
 import { checkAccountPause, metaLimitOf, pauseAccountForLimit } from "@/lib/queue/account-pause";
 import { getRedisConnection, type ProcessMessageJob } from "@/lib/queue/client";
@@ -198,7 +200,9 @@ export async function handleControlMessage({
       account,
       contact: person,
       state,
+      messageTime,
       holdForPause,
+      now,
     });
   }
   return "handled";
@@ -313,7 +317,9 @@ async function sendConfirmation({
   account,
   contact,
   state,
+  messageTime,
   holdForPause,
+  now,
 }: {
   job: Pick<Job<ProcessMessageJob>, "id" | "data">;
   kind: ControlKind;
@@ -321,7 +327,10 @@ async function sendConfirmation({
   account: ControlAccount;
   contact: ContactSummary;
   state: AutomationBlock | null;
+  /** When the person's DM arrived (epoch ms): it opened the window the confirmation answers in. */
+  messageTime: number;
   holdForPause: (resumeAt: number, kind: ControlKind) => Promise<ControlHold>;
+  now: number;
 }): Promise<void> {
   const { senderId, messageId } = job.data;
   const message = renderMessageWithoutLink({
@@ -333,6 +342,12 @@ async function sendConfirmation({
   const skip = (why: string) =>
     console.log(`[Conversation] ${kind} confirmation not sent (${why})`, job.id);
   if (!stateMatches(kind, state)) return skip("the state changed since");
+  // Instagram's 24-hour window, counted from the person's DM or a later tap
+  // or DM of theirs, before anything that leads to Meta: a job that runs
+  // late (a worker outage, a copy queued for the account's pause that runs
+  // behind its time) asks nothing once it has closed.
+  const windowFrom = Math.max(messageTime, contact.lastInteractionAt?.getTime() ?? 0);
+  if (!withinWindow(windowFrom, now)) return skip("the messaging window closed");
   if (account.connectionLostAt) return skip("the Instagram connection is lost");
   if (!hasInstagramCredentials(account)) return skip("no Instagram access token");
 
