@@ -3424,13 +3424,35 @@ describe("DM Worker — contacts", () => {
       expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
     });
 
-    it("still handles a DM when the account lookup fails", async () => {
+    // R6 review (R6K1): the account lookup decides whether the DM's stop,
+    // start or hand-off word is handled, so a DM job fails and BullMQ
+    // retries it; nothing has been sent at that point.
+    it("fails a DM job whose account lookup fails, so BullMQ retries it", async () => {
       mockPrisma.automation.findMany.mockResolvedValue([]);
       mockPrisma.instagramAccount.findUnique.mockRejectedValue(
         new Error("Connection reset")
       );
 
-      await expect(getProcessor()(inboundDmJob())).resolves.toBeUndefined();
+      await expect(getProcessor()(inboundDmJob())).rejects.toThrow("Connection reset");
+      expect(consoleError).toHaveBeenCalledWith(
+        "[DM Worker] Failed to look up the DM's account:",
+        "Connection reset"
+      );
+      expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
+      expect(mockSendDirectMessage).not.toHaveBeenCalled();
+      expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+    });
+
+    it("still ends a DM without text when the account lookup fails: its record is best effort", async () => {
+      mockPrisma.instagramAccount.findUnique.mockRejectedValue(
+        new Error("Connection reset")
+      );
+
+      await expect(getProcessor()(textlessDmJob())).resolves.toBeUndefined();
+      expect(consoleError).toHaveBeenCalledWith(
+        "[DM Worker] Failed to look up the DM's account:",
+        "Connection reset"
+      );
       expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
     });
   });
@@ -7388,6 +7410,98 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
       expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
       expect(anySends()).toBe(0);
       expect(mockMatchKeywords).not.toHaveBeenCalled();
+    });
+
+    // R6 review (R6K1): the account lookup decides whether the word is
+    // handled at all. A database error there fails the job before anything
+    // is written or sent, and BullMQ's retry records the word.
+    describe("when the account lookup fails once", () => {
+      let consoleError: ReturnType<typeof vi.spyOn>;
+      beforeEach(() => {
+        consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+        mockPrisma.instagramAccount.findUnique
+          .mockRejectedValueOnce(new Error("Can't reach database server"))
+          .mockResolvedValue({ ...ACCOUNT_ROW, workspace: { conversationControls: SAVED } });
+      });
+      afterEach(() => consoleError.mockRestore());
+
+      function nothingDone() {
+        expect(consoleError).toHaveBeenCalledWith(
+          "[DM Worker] Failed to look up the DM's account:",
+          "Can't reach database server"
+        );
+        expect(mockPrisma.contact.upsert).not.toHaveBeenCalled();
+        expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.conversationOptOut.createMany).not.toHaveBeenCalled();
+        expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+        expect(anySends()).toBe(0);
+        expect(mockQueueAdd).not.toHaveBeenCalled();
+      }
+
+      it("fails a stop word written in standby with nothing sent, and the retry records the opt-out", async () => {
+        const job = { ...dm("Stopp"), name: "process-standby-message" };
+
+        await expect(getProcessor()(job)).rejects.toThrow("Can't reach database server");
+        nothingDone();
+
+        await expect(getProcessor()({ ...job, attemptsMade: 1 })).resolves.toBeUndefined();
+
+        expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({ data: { automationStoppedAt: new Date(MESSAGE_TIME) } })
+        );
+        expect(events("opt-out")).toHaveLength(1);
+        expect(events("opt-out")[0].payload).toMatchObject({ standby: true });
+        // Still no confirmation in standby, and no campaign answer.
+        expect(anySends()).toBe(0);
+        expect(mockMatchKeywords).not.toHaveBeenCalled();
+      });
+
+      it("fails a stop word to an account without DM-trigger campaigns with nothing sent, and the retry records the stop and confirms once", async () => {
+        mockPrisma.automation.findMany.mockResolvedValue([]);
+        const job = dm("Stopp");
+
+        await expect(getProcessor()(job)).rejects.toThrow("Can't reach database server");
+        nothingDone();
+
+        await expect(getProcessor()({ ...job, attemptsMade: 1 })).resolves.toBeUndefined();
+
+        expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({ data: { automationStoppedAt: new Date(MESSAGE_TIME) } })
+        );
+        expect(events("opt-out")).toHaveLength(1);
+        expect(anySends()).toBe(1);
+        expect(mockSendDirectMessage).toHaveBeenCalledWith(
+          META_AUTH,
+          "ig_456",
+          "commenter_999",
+          PREFILL_CONFIRMATIONS.de.stop
+        );
+      });
+
+      it("fails a hand-off word to an account without DM-trigger campaigns with no pause and no e-mail, and the retry pauses and e-mails", async () => {
+        mockPrisma.automation.findMany.mockResolvedValue([]);
+        const job = dm("Mensch");
+
+        await expect(getProcessor()(job)).rejects.toThrow("Can't reach database server");
+        nothingDone();
+        expect(mockSendHandoffMail).not.toHaveBeenCalled();
+
+        await expect(getProcessor()({ ...job, attemptsMade: 1 })).resolves.toBeUndefined();
+
+        expect(mockPrisma.contact.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: {
+              automationPausedUntil: new Date(MESSAGE_TIME + 72 * HOUR),
+              automationPauseReason: "HUMAN_REQUESTED",
+            },
+          })
+        );
+        expect(mockSendHandoffMail).toHaveBeenCalledTimes(1);
+        expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
+        expect(mockSendDirectMessage.mock.calls[0][3]).toBe(PREFILL_CONFIRMATIONS.de.handoff);
+      });
     });
   });
 

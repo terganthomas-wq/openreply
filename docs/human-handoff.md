@@ -93,6 +93,13 @@ the e-mail. It never sends a confirmation or a campaign answer and records
 no window (the app may not write there). A worker from before ignores the
 job name, where it would have answered a `process-message` job like any DM.
 
+**A database error** while the worker handles a control word, its lookup of
+the DM's account included, fails the message or standby job before anything
+is sent, and BullMQ's retries (after 5 and 15 minutes) handle the DM again,
+so a short outage does not lose the word (the worker log shows the failed
+attempt). The state writes are idempotent and the confirmation is claimed
+per message, so a retry sends no second one.
+
 ## A pause delays, a stop ends
 
 Every automated send checks the person's state right before its first Meta

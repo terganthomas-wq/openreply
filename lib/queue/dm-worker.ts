@@ -3797,8 +3797,14 @@ async function answerMessage(job: Job<ProcessMessageJob>): Promise<void> {
  * controls (B5). A campaign that may answer it already holds both; without
  * one the account is looked up, once. Null for a job bound to a connection
  * that has since been replaced (it is not credited to the new one, just as
- * its campaigns are not, connectionScope), for an unknown account, and on a
- * database error, which is logged: the DM is still handled as far as it can.
+ * its campaigns are not, connectionScope) and for an unknown account.
+ *
+ * A database error is logged. For a DM with text (process-message, and
+ * process-standby-message) it is then thrown: the lookup decides whether
+ * the DM's stop, start or hand-off word is handled at all, nothing has been
+ * sent yet, and BullMQ's retry handles the DM again
+ * (lib/conversation/control-messages.ts). Only the record of a DM without
+ * text (process-dm-sender) is best effort and gets null.
  */
 async function messageAccount(
   job: Job<ProcessMessageJob> | Job<ProcessDmSenderJob>,
@@ -3834,6 +3840,7 @@ async function messageAccount(
       "[DM Worker] Failed to look up the DM's account:",
       formatError(error)
     );
+    if (job.name !== DM_SENDER_JOB_NAME) throw error;
     return null;
   }
 }

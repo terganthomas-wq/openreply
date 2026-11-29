@@ -1035,6 +1035,11 @@ DM-Protokoll steht nichts dazu.
   bekommt (Unterhaltungs-Weiterleitung in der Business Suite), gilt das Wort
   trotzdem: Zustand, Tag, Aufräumen und E-Mail ja, aber keine Bestätigung
   und keine Antwort einer Kampagne.
+- Hakt die Datenbank, während der Worker so ein Wort bearbeitet (auch beim
+  Nachschlagen des Kontos), bricht der Auftrag ab, bevor etwas verschickt
+  ist, und läuft nach 5 und nach 15 Minuten noch einmal. Bei einem kurzen
+  Aussetzer geht das Wort so nicht verloren; im pm2-Log steht der
+  fehlgeschlagene Versuch.
 
 **Pausiert heißt verschoben, abgemeldet heißt Schluss.** Jede automatische
 Nachricht prüft den Zustand direkt vor dem Senden:
