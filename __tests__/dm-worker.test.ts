@@ -775,20 +775,84 @@ describe("DM Worker — Full Pipeline", () => {
       },
     ]);
 
+    // No row yet for this comment: the write finds none and creates it.
+    mockPrisma.dmLog.updateMany.mockResolvedValue({ count: 0 });
+
     const processor = getProcessor();
     await processor(createMockJob());
 
-    expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({
-          status: "FAILED",
-          errorMessage: "No Instagram access token available",
-        }),
-      })
-    );
+    // A token problem never writes over a DM that went out or may have
+    // (UEBERGABE 8.5): the next job would send it a second time.
+    expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith({
+      where: {
+        automationId: "auto_789",
+        commentId: "comment_555",
+        status: { not: "SENT" },
+        dmDeliveryUnconfirmed: false,
+      },
+      data: { status: "FAILED", errorMessage: "No Instagram access token available" },
+    });
+    expect(mockPrisma.dmLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        automationId: "auto_789",
+        commentId: "comment_555",
+        status: "FAILED",
+        errorMessage: "No Instagram access token available",
+      }),
+    });
+    expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
     expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["no access token", { accessToken: "" }, "No Instagram access token available"],
+    ["a token that cannot be decrypted", {}, "Failed to decrypt Instagram access token"],
+  ])(
+    "leaves a sent DM's row as it is when its public reply is owed and the account has %s",
+    async (_label, account, reason) => {
+      mockPrisma.automation.findMany.mockResolvedValue([
+        {
+          ...mockAutomation,
+          publicReplyEnabled: true,
+          publicReplyMessage: "Check your DMs!",
+          instagramAccount: { ...mockAutomation.instagramAccount, ...account },
+        },
+      ]);
+      if (!("accessToken" in account)) {
+        mockDecryptToken.mockImplementationOnce(() => {
+          throw new Error("Unsupported state or unable to authenticate data");
+        });
+      }
+      mockPrisma.dmLog.findUnique.mockResolvedValue({
+        id: "log_sent",
+        status: "SENT",
+        attempts: 1,
+        dmDeliveryUnconfirmed: false,
+        publicReplySentAt: null,
+        publicReplyDeliveryUnconfirmed: false,
+        errorMessage: null,
+        updatedAt: new Date(),
+      });
+      // The SENT row matches no write: status is not "not SENT".
+      mockPrisma.dmLog.updateMany.mockResolvedValue({ count: 0 });
+      mockPrisma.dmLog.create.mockRejectedValueOnce(
+        Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
+      );
+
+      await expect(getProcessor()(createMockJob())).resolves.toBeUndefined();
+
+      expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ status: { not: "SENT" }, dmDeliveryUnconfirmed: false }),
+          data: { status: "FAILED", errorMessage: reason },
+        })
+      );
+      expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+      expect(mockPrisma.dmLog.update).not.toHaveBeenCalled();
+      expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    }
+  );
 
   it("should use 'there' when commenter name is not available", async () => {
     const processor = getProcessor();

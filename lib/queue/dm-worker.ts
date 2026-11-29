@@ -1020,6 +1020,54 @@ async function commentKeptBack({
   console.log(`[DM Worker] Comment ${commentId}: ${reason}`);
 }
 
+/**
+ * A comment's DM that cannot go out for a token problem (the account has no
+ * token, or it cannot be decrypted): the campaign's row says FAILED with why,
+ * without using an attempt. Never over a DM that went out (SENT) or may have
+ * (dmDeliveryUnconfirmed), which a comment reaches this with while its
+ * public reply is still owed: such a row stays as it is. Written FAILED, the
+ * next job for the comment (the sweep, a retry) would send that DM a second
+ * time (UEBERGABE 8.5).
+ */
+async function logCommentTokenProblem(
+  job: Job<ProcessCommentJob>,
+  automation: { id: string; workspaceId: string; instagramAccountId: string },
+  matchedKeyword: string | null,
+  errorMessage: string
+): Promise<void> {
+  const { commentId, commenterId, commenterName, commentText } = job.data;
+  const { count } = await prisma.dmLog.updateMany({
+    where: {
+      automationId: automation.id,
+      commentId,
+      status: { not: "SENT" },
+      dmDeliveryUnconfirmed: false,
+    },
+    data: { status: "FAILED", errorMessage },
+  });
+  if (count > 0) return;
+  try {
+    await prisma.dmLog.create({
+      data: {
+        workspaceId: automation.workspaceId,
+        automationId: automation.id,
+        instagramAccountId: automation.instagramAccountId,
+        commenterId,
+        commenterName,
+        commentText,
+        commentId,
+        matchedKeyword,
+        status: "FAILED",
+        errorMessage,
+      },
+    });
+  } catch (error) {
+    // The row is there after all and says the DM went out or may have: it
+    // stays as it is.
+    if (!isUniqueViolation(error)) throw error;
+  }
+}
+
 async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   const {
     instagramAccountId,
@@ -1179,30 +1227,12 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     }
 
     if (!hasInstagramCredentials(automation.instagramAccount)) {
-      await prisma.dmLog.upsert({
-        where: {
-          automationId_commentId: {
-            automationId: automation.id,
-            commentId,
-          },
-        },
-        create: {
-          workspaceId: automation.workspaceId,
-          automationId: automation.id,
-          instagramAccountId: automation.instagramAccountId,
-          commenterId,
-          commenterName,
-          commentText,
-          commentId,
-          matchedKeyword: matchResult.matchedKeyword,
-          status: "FAILED",
-          errorMessage: "No Instagram access token available",
-        },
-        update: {
-          status: "FAILED",
-          errorMessage: "No Instagram access token available",
-        },
-      });
+      await logCommentTokenProblem(
+        job,
+        automation,
+        matchResult.matchedKeyword,
+        "No Instagram access token available"
+      );
       continue;
     }
 
@@ -1213,30 +1243,12 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         `${job.id}:${automation.id}`
       );
     } catch {
-      await prisma.dmLog.upsert({
-        where: {
-          automationId_commentId: {
-            automationId: automation.id,
-            commentId,
-          },
-        },
-        create: {
-          workspaceId: automation.workspaceId,
-          automationId: automation.id,
-          instagramAccountId: automation.instagramAccountId,
-          commenterId,
-          commenterName,
-          commentText,
-          commentId,
-          matchedKeyword: matchResult.matchedKeyword,
-          status: "FAILED",
-          errorMessage: "Failed to decrypt Instagram access token",
-        },
-        update: {
-          status: "FAILED",
-          errorMessage: "Failed to decrypt Instagram access token",
-        },
-      });
+      await logCommentTokenProblem(
+        job,
+        automation,
+        matchResult.matchedKeyword,
+        "Failed to decrypt Instagram access token"
+      );
       continue;
     }
 

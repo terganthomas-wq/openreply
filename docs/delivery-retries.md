@@ -18,6 +18,14 @@ cannot reset that limit. Polling skips finished, uncertain or exhausted DM legs
 while still allowing an unfinished public reply leg to be handled independently.
 Historical Meta code 1/2/5xx failures are treated as uncertain on both paths.
 
+A token problem (the account has no access token, or it cannot be decrypted)
+is logged on the campaign's row as FAILED with the reason, without using an
+attempt, but never over a DM that went out (SENT) or may have (unconfirmed):
+such a row stays as it is (`logCommentTokenProblem`). A comment reaches that
+check with such a row while its public reply is still owed; written FAILED,
+the row would have let the next job, the sweep's or a retry, send the DM a
+second time. The public reply follows once the token works again.
+
 A text fallback requires an explicit Meta code 100 template/button rejection.
 If that fallback fails, its own outcome is preserved instead of being replaced
 by the earlier template rejection. Meta button-tap jobs also use the existing

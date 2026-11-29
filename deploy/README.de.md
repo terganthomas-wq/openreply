@@ -259,7 +259,11 @@ zusätzlich eine E-Mail an `OPERATOR_EMAILS` (ohne die Variable keine).
   ungültig“. Sobald die Person selbst schreibt oder einen Button tippt, geht es
   wieder. Testkonten deshalb Anfragen annehmen lassen, nicht löschen.
 - Die öffentliche Antwort („Schau in deine DMs“) kommt nach der DM und nur,
-  wenn die DM rausging.
+  wenn die DM rausging. Fehlt dem Konto dabei der Zugang (kein Token, oder
+  er lässt sich nicht entschlüsseln), bleibt eine schon gesendete DM im
+  DM-Protokoll auf „Gesendet“ und geht nicht noch einmal raus; die
+  öffentliche Antwort holt der Sweep nach, sobald der Zugang wieder da ist
+  (bei Kommentaren der letzten 72 Stunden).
 - Für Tests eine Kampagne mit einem Stichwort nutzen, das niemand zufällig
   schreibt (z. B. FOLGETEST). Bei „jeder Beitrag“ durchsucht der Worker alle
   30 Minuten die neuesten Beiträge und darin die Kommentare der letzten 72
