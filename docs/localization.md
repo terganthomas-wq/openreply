@@ -35,10 +35,21 @@ text on (Instagram on the web shows no buttons). German has both off, with
 the words "ja" and "ja bitte" and a hint ready. Defaults saved before the
 reply word existed open new campaigns with the reply word and the links as
 text off in every interface language, as they behaved before; only the words
-and the hint come from the interface language's built-in set. That stays so
-when someone with an English interface saves or resets a part of them, and
-campaigns created through the API get both off as well. In the other
-languages the editor opens blank until an owner or admin uses **Save these
+and the hint come from the interface language's built-in set. Campaigns
+created through the API get both off as well. An English interface changes
+this in two ways. Saving default texts, for campaigns or for offers, or
+resetting only those for offers (only possible through the API), keeps both
+switches off but stores the English word "yes" and the English hint. From
+then on every new campaign opens with them in the editor, in any interface
+language. The editor hides them while the switch is off, so a save of the
+campaign texts does not show this. A campaign created through the API gets
+them only when its body switches the reply word on without words of its own.
+Resetting the campaign texts stores the English ones in their place, with
+both switches on; from then on new campaigns open with both on in the
+editor, in any interface language, and campaigns created through the API get
+both on as well. A workspace with German texts therefore saves or resets
+its defaults only in the German interface. In a language without a built-in
+set the editor opens blank until an owner or admin uses **Save these
 texts as defaults for new campaigns**. From then on the texts belong to the workspace and stay as they
 are when anyone changes the interface language; **Reset to built-in
 defaults** brings back the built-in campaign texts of the current language

@@ -1272,9 +1272,27 @@ startet damit): Antwortwort „yes“ mit „No button? Just reply "YES".“ und
 Link als Text an. Standardtexte, die vor dieser Funktion gespeichert
 wurden, öffnen neue Kampagnen in jeder Oberflächensprache mit beiden
 Schaltern aus; nur die Wörter und der Hinweis kommen aus der
-Oberflächensprache. Das bleibt so, wenn jemand mit englischer Oberfläche
-einen Teil der Standardtexte speichert oder zurücksetzt, und über die API
-erstellte Kampagnen bekommen ebenfalls beides aus.
+Oberflächensprache. Über die API erstellte Kampagnen bekommen ebenfalls
+beides aus. Mit englischer Oberfläche ändert sich das in zwei Fällen:
+
+- Speichert jemand Standardtexte (für neue Kampagnen oder für neue
+  Angebote) oder setzt nur die für neue Angebote zurück (das geht nur über
+  die Schnittstelle), bleiben beide Schalter aus. Ab dann öffnet aber jede
+  neue Kampagne im Editor mit dem englischen Wort „yes“ und dem englischen
+  Hinweis, auch mit deutscher Oberfläche. Beim Speichern der Kampagnentexte
+  sieht man das nicht: Solange der Schalter aus ist, zeigt der Editor Wort
+  und Hinweis nicht. Wer später das Antwortwort einschaltet, sieht also
+  „yes“ statt „ja“ und „ja bitte“.
+- Setzt jemand die Standardtexte für neue Kampagnen zurück, speichert das
+  Tool an ihrer Stelle die englischen Texte, mit beiden Schaltern an. Ab
+  dann öffnen neue Kampagnen im Editor mit diesen Texten und beiden
+  Schaltern an, auch mit deutscher Oberfläche. Über die API erstellte
+  Kampagnen bekommen beides ebenfalls an.
+
+Deshalb in deinem Workspace Standardtexte nur mit deutscher Oberfläche
+speichern oder zurücksetzen. Prüf vorher unter Einstellungen die „Sprache
+der Oberfläche“: Nach einer Prüfer-Anmeldung oder `/login?lang=en` steht
+der Browser auf Englisch.
 
 **Behoben.** Lehnt Meta die Button-Nachricht ab, geht der Text allein raus.
 Der enthält jetzt immer jeden Link. Vorher fehlte bei einer Link-DM ohne
