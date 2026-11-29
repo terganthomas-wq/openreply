@@ -1152,9 +1152,35 @@ prüfen, dann auf Pausieren stellen.
   pausieren“ in der *Diagnose* stehen; im Modus „Nur protokollieren“ ändert
   das nichts.
 
+**Frühere Stopp-Wörter nachtragen.** Vor dem Ausrollen hat das Tool
+Stopp-Wörter nicht beachtet, und in den Minuten bis „Worker now at …“ auch
+nicht. Das Skript `scripts/backfill-stop-words.ts` holt das einmal nach: Es
+liest die gespeicherten Meta-Benachrichtigungen der letzten 30 Tage (DMs in
+`messaging` und `standby`, nur ganze Stopp- und Start-Wörter nach den Listen
+des Workspace, pro Person in zeitlicher Reihenfolge; ein späteres „START“
+hebt ein früheres „Stopp“ auf). Bei wem das letzte solche Wort ein Stopp
+ist, der wird abgemeldet wie bei einem Stopp-Wort: Zeitpunkt der Nachricht,
+Tag „Abgemeldet“, Abmelde-Eintrag; ohne Kontakt nur der Eintrag. Sonst
+nichts: keine Bestätigung, keine E-Mail, kein Eintrag in der *Diagnose*,
+keine Anfrage bei Meta. Es hebt nie eine Abmeldung auf, und wen du nach
+seinem Stopp-Wort mit „Abmeldung aufheben“ wieder freigegeben hast, meldet
+es nicht wieder ab. Ein zweiter Lauf ändert nichts.
+
+- Erst der Probelauf (Standard, schreibt nichts, liest in einer reinen
+  Lese-Transaktion) auf dem Server, im Ordner der App:
+  `ssh ubuntu@<server-ip> 'cd ~/openreply && node --env-file=.env --import tsx scripts/backfill-stop-words.ts --dry-run'`
+- Er zeigt nur Zahlen: gelesene Benachrichtigungen, DMs mit Text, Stopp- und
+  Start-Wörter, wie viele Personen abgemeldet würden, davon mit Kontakt und
+  nur mit Eintrag, schon abgemeldet, von dir freigegeben. Nie einen Text,
+  eine Instagram-ID, einen Namen oder die Adresse der Datenbank.
+- Erst mit deinem Go denselben Befehl mit `--apply` statt `--dry-run`.
+- Bricht ein Lauf ab (etwa „Stopped: … (P1001)“, die Datenbank ist nicht
+  erreichbar), bleibt, was schon geschrieben ist; der nächste Lauf macht den
+  Rest.
+
 **Ausrollen und Zurückrollen.** Bis „Worker now at …“ kennt der laufende
 Worker die Wörter nicht und übergeht die Standby-Aufträge: In diesen Minuten
-wirkt kein Wort. Vor einem Zurückrollen die abgemeldeten Kontakte nur lesend
+wirkt kein Wort (der Nachtrag oben holt Stopp-Wörter daraus nach). Vor einem Zurückrollen die abgemeldeten Kontakte nur lesend
 auflisten: Nach dem Zurückrollen beachtet das Tool weder Abmeldungen noch
 Pausen, also schnell wieder vorwärts reparieren. Die Zustände und die
 Abmelde-Einträge bleiben in der Datenbank und gelten nach dem nächsten

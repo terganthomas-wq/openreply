@@ -21,7 +21,7 @@
  * Nothing here calls Meta.
  */
 
-import type { Prisma } from "@/app/generated/prisma/client";
+import type { Prisma, PrismaClient } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
 import { addContactTags } from "@/lib/contacts/store";
 import { isLocale } from "@/lib/i18n/locale";
@@ -238,16 +238,35 @@ export interface PersonRef extends OptOutKey {
 }
 
 /**
- * Record a stop: the contact's stop time (an earlier one stays), the
- * opt-out record (likewise) and the stop tag, in one transaction.
+ * The opt-out record of a stop at `at`: created, or moved to `at` when it
+ * holds a later time (an earlier one stays).
  */
-export async function stopContact({
-  at,
-  tag,
-  ...person
-}: PersonRef & { at: Date; tag: string }): Promise<void> {
-  const where = optOutWhere(person);
-  await prisma.$transaction(async (tx) => {
+export async function recordOptOut(
+  key: OptOutKey,
+  at: Date,
+  db: Pick<Prisma.TransactionClient, "conversationOptOut"> = prisma
+): Promise<void> {
+  const where = optOutWhere(key);
+  await db.conversationOptOut.createMany({
+    data: [{ ...where, stoppedAt: at }],
+    skipDuplicates: true,
+  });
+  await db.conversationOptOut.updateMany({
+    where: { ...where, stoppedAt: { gt: at } },
+    data: { stoppedAt: at },
+  });
+}
+
+/**
+ * Record a stop: the contact's stop time (an earlier one stays), the
+ * opt-out record (likewise) and the stop tag, in one transaction. `db`: the
+ * client to write with (the stop-word backfill passes its own).
+ */
+export async function stopContact(
+  { at, tag, ...person }: PersonRef & { at: Date; tag: string },
+  db: Pick<PrismaClient, "$transaction"> = prisma
+): Promise<void> {
+  await db.$transaction(async (tx) => {
     await tx.contact.updateMany({
       where: {
         id: person.contactId,
@@ -255,14 +274,7 @@ export async function stopContact({
       },
       data: { automationStoppedAt: at },
     });
-    await tx.conversationOptOut.createMany({
-      data: [{ ...where, stoppedAt: at }],
-      skipDuplicates: true,
-    });
-    await tx.conversationOptOut.updateMany({
-      where: { ...where, stoppedAt: { gt: at } },
-      data: { stoppedAt: at },
-    });
+    await recordOptOut(person, at, tx);
     if (tag.trim()) await addContactTags(person.workspaceId, person.contactId, [tag], tx);
   });
 }

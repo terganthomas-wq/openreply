@@ -312,9 +312,44 @@ Migration `20261127210000_b5_conversation_controls` adds five nullable
 `Contact` columns with two indexes, `Workspace.conversationControls` and the
 table `ConversationOptOut`. An older worker reads none of them and ignores
 `process-standby-message` and `process-echo` jobs: until `update-worker.sh`
-has run, control words and replies by hand have no effect. The settings card says so while the running worker's
-heartbeat lacks `conversation-controls` (`WORKER_FEATURES`, a notice, no
-gate).
+has run, control words and replies by hand have no effect. The settings
+card says so while the running worker's heartbeat lacks
+`conversation-controls` (`WORKER_FEATURES`, a notice, no gate).
+
+**Stop words from before the rollout** (`scripts/backfill-stop-words.ts`,
+`lib/conversation/stop-word-backfill.ts`). Stop words sent before B5 was
+live, or before the worker update, were not honoured. The backfill applies
+them once from the stored Meta notifications (`WebhookEvent`) of the last 30
+days, read in batches of 200 by `createdAt` and id: the DMs with text in
+`messaging` and `standby`, each message once, without echoes, unsent (B6
+redacted), deleted or unsupported messages and the account's own. Only
+whole stop and start words of the workspace's lists count
+(`matchControlWord`), per account and person in time order: a start lifts
+an earlier stop, a stop keeps the earliest time since the last start; a
+hand-off word is not applied afterwards. For each person whose last such
+word is a stop it writes what a stop word writes (`stopContact`: the stop
+time, keeping an earlier one, the stop tag, the opt-out record), or only the
+record when the person has no contact on the account. Nothing else: no
+confirmation, no e-mail, no event, no Meta call, no Redis. It never lifts a
+stop (one the owner set stays) and never stops again someone whose opt-out
+the owner lifted after that stop (a `stop-lifted` event). A second run
+changes nothing.
+
+```bash
+# On the worker's server, in the app's folder (DATABASE_URL and the web app's NEXTAUTH_SECRET):
+node --env-file=.env --import tsx scripts/backfill-stop-words.ts --dry-run   # the default: counts only
+node --env-file=.env --import tsx scripts/backfill-stop-words.ts --apply     # only after the owner's go
+```
+
+The dry run reads inside one `READ ONLY` transaction, so it cannot write.
+Both print counts only (notifications read, DMs with text, stop and start
+words, people stopped, with a contact or a record only, already stopped,
+lifted by the owner, accounts no longer connected), never a text, an
+Instagram id, a handle or the database's address; an error prints its kind
+and Prisma's code only. Without `NEXTAUTH_SECRET` the script stops before
+reading anything: the records would be keyed with a fallback and never
+match. A run that stops halfway leaves what it wrote; the next run completes
+it.
 
 A revert stops honouring opt-outs and pauses. List the stopped contacts
 first (read-only), revert as the handbook says (the migration and the schema
