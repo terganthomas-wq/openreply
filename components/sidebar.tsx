@@ -8,6 +8,7 @@
 
 import LanguageSwitcher from "@/components/language-switcher";
 import LicenceNote from "@/components/licence-note";
+import SignOutButton from "@/components/sign-out-button";
 import { PRODUCT_NAME } from "@/lib/brand";
 import type { StaticMessageKey } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
@@ -128,6 +129,8 @@ export default function Sidebar({
         <div className="px-5 py-4 border-t border-border">
           <div className="mb-4"><LanguageSwitcher /></div>
           <p className="text-sm text-foreground truncate">{workspaceName}</p>
+          {/* S9-A1: for every reader, in the demo workspace too. */}
+          <SignOutButton className="mt-1" />
           <LicenceNote className="mt-1 inline-block" />
         </div>
       </aside>

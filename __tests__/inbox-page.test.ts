@@ -90,6 +90,8 @@ vi.mock("react/jsx-runtime", async (importOriginal) => {
   return { ...actual, jsx: noted(actual.jsx as Make), jsxs: noted(actual.jsxs as Make) };
 });
 vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname }));
+// The sidebar's sign-out (S9-A1) would load Auth.js, which runs only inside Next.js.
+vi.mock("../app/(dashboard)/sign-out-action", () => ({ signOutAction: async () => {} }));
 
 import InboxPage from "../app/(dashboard)/inbox/page";
 import DashboardShell from "../components/dashboard-shell";

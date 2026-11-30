@@ -14,6 +14,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
+// The sidebar's sign-out (S9-A1) would load Auth.js, which runs only inside Next.js.
+vi.mock("../app/(dashboard)/sign-out-action", () => ({ signOutAction: async () => {} }));
 vi.mock("@/lib/i18n/server", async () => {
   const { createI18n } = await import("../lib/i18n");
   return { getI18n: async () => createI18n("de") };
@@ -212,6 +214,7 @@ const UPSTREAM_WORDS = /openreply|manychat|self-hosted|selbst gehostet|star the 
 // The pages and texts that show the product, read without their comments.
 const BRANDED_SOURCES = [
   "components/sidebar.tsx",
+  "components/sign-out-button.tsx",
   "components/licence-note.tsx",
   "app/login/page.tsx",
   "app/verify-request/page.tsx",

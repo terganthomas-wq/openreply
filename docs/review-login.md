@@ -95,6 +95,16 @@ be asked, it clears nothing and says to try again in a few minutes. The proxy
 keeps `/login?ended=1` on the login page even with a cookie. Any other cookie
 without a session goes to `/login` as before.
 
+The reviewer signs out with "Sign out" in the sidebar's footer, the same
+button every reader has (`components/sign-out-button.tsx`, the server action
+`app/(dashboard)/sign-out-action.ts`). Auth.js deletes the `rv1.` row through
+the adapter, since the guard keeps the base adapter's `deleteSession`, and
+clears the cookie, the cookie even if the delete fails; the browser then lands
+on `/login?ended=1`. Before the request the button empties the tab's
+sessionStorage (the Inbox's copies) and removes the two localStorage keys of
+an unfinished campaign import, so an import the operator began never goes on
+in the demo workspace, or the other way round.
+
 ## Against guessing
 
 - At most 5 attempts per client address in 15 minutes, counted before the

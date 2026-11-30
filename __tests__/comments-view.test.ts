@@ -8,6 +8,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/comments" }));
+// The sidebar's sign-out (S9-A1) would load Auth.js, which runs only inside Next.js.
+vi.mock("../app/(dashboard)/sign-out-action", () => ({ signOutAction: async () => {} }));
 
 import { CommentCard, blockText, refusalText, type CommentCardProps } from "../components/comments-view";
 import { navItemsFor } from "../components/sidebar";

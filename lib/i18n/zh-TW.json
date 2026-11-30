@@ -342,6 +342,7 @@
   "Signing in is not possible right now. Please try again in a few minutes.": "目前無法登入。請在幾分鐘後再試一次。",
   "This address signs in with a password. Please use the app review sign-in below.": "此地址需使用密碼登入。請使用下方的應用程式審查登入。",
   "Your session has ended. Please sign in again.": "你的工作階段已結束。請重新登入。",
+  "Sign out": "登出",
   "Enter a word or multiple": "輸入一個或多個關鍵字",
   "Enter the full link, starting with https://.": "請輸入完整連結，開頭為 https://。",
   "Every DM to this account gets the reply below — use with care.": "此帳號收到的每則私訊都會觸發以下回覆，請確認適用範圍。",

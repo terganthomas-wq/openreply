@@ -20,6 +20,18 @@ Daten an ihnen hängen: das Cookie `openreply-locale`, die Redis-Schlüssel
 `openreply:*`, die Idempotency-Keys der E-Mails, der pm2-Name, das
 Repository und der Ordner.
 
+**Abmelden.** Unten in der Seitenleiste steht unter dem Namen des
+Arbeitsbereichs „Abmelden“, für alle Rollen und auch im Demo-Arbeitsbereich.
+Ein Klick meldet nur diesen Browser ab: Die Sitzung wird in der Datenbank
+gelöscht, ihr Cookie auch. Danach steht auf der Anmeldeseite „Deine Sitzung
+ist beendet. Bitte melde dich neu an.“ Vorher vergisst der Tab, was er sich
+gemerkt hat, etwa die Kopien aus dem Postfach, und ein angefangener Import
+von Kampagnen aus einer CSV-Datei wird verworfen. Andere Geräte bleiben
+angemeldet. Zum Anmelden kommt wie immer eine Mail mit Link. In der App auf
+dem Home-Bildschirm besser nicht abmelden: Der Link aus der Mail öffnet sich
+im Browser und nicht in dieser App. Ob die Anmeldung in der App danach
+wieder klappt, ist nicht geprüft.
+
 | Teil | Dienst | Hinweise |
 | --- | --- | --- |
 | Web-App, Webhook, Crons | Vercel | Region `fra1` (vercel.json). Variablen nur für *Production*. |
@@ -1628,7 +1640,9 @@ Sitzung (Login-Link) bekommt dabei keine zusätzliche Datenbankabfrage und
 wird nie wegen eines Fehlers abgemeldet. Eine beendete Prüfer-Sitzung
 landet auf `/session-ended`, das ihr Cookie löscht und „Your session has
 ended“ zeigt. Kann die Datenbank gerade nicht antworten, löscht die Seite
-nichts und bittet, es in ein paar Minuten noch einmal zu versuchen.
+nichts und bittet, es in ein paar Minuten noch einmal zu versuchen. Die
+Prüfer melden sich mit demselben „Abmelden“ unten in der Seitenleiste ab wie
+du (auf Englisch „Sign out“). Ihre Zeile in `Session` wird dabei gelöscht.
 
 **Schutz gegen Durchprobieren.**
 - Pro Adresse des Aufrufers höchstens 5 Versuche in 15 Minuten. Gezählt
