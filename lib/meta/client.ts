@@ -888,6 +888,15 @@ const CONVERSATION_PAGE_LIMIT = 100;
 class ConversationReadStopped extends Error {}
 
 /**
+ * How long one request of the Inbox's conversation list may take before it is
+ * given up. Instagram sometimes needs more than 10 seconds when the Inbox is
+ * first opened. Kept apart from the catch-up's PAGE_READ_TIMEOUT_MS, so the two
+ * can change independently; both Inbox routes allow 60 seconds in all
+ * (maxDuration), which a chain of narrowing retries can still exceed.
+ */
+const CONVERSATION_LIST_TIMEOUT_MS = 20_000;
+
+/**
  * Load up to 50 recent conversations. A single broken field expansion can make
  * Meta reject the entire page with code 1 (upstream issue #60). Halve only those
  * failing pages until the affected conversation is isolated, then retain its
@@ -945,7 +954,7 @@ export async function getConversations(
     return handleResponse<Page>(
       await metaFetch(auth, url.toString(), {
         headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(CONVERSATION_LIST_TIMEOUT_MS),
       })
     );
   }

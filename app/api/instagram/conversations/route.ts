@@ -24,6 +24,11 @@ import { recordOwnerReply } from "@/lib/conversation/owner-reply";
 import { prisma } from "@/lib/db/client";
 import { hashRecipientId } from "@/lib/tracking/server";
 
+// A list read may take several requests to Meta, each waiting up to 20
+// seconds (getConversations, lib/meta/client.ts); 60 seconds in all, as the
+// Overview route allows.
+export const maxDuration = 60;
+
 export interface ConversationListItem {
   id: string;
   detailsUnavailable?: boolean;

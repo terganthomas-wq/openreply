@@ -34,7 +34,11 @@ An owner-only conversation no longer falls back to the owner as its recipient.
 No participant or recipient is inferred from an unavailable entry.
 
 Auth, permission, rate-limit, network and minimal-metadata errors propagate.
-Requests have a 10-second timeout. Repeated cursors and excessive traversal
+Each list request has a 20-second timeout (`CONVERSATION_LIST_TIMEOUT_MS`;
+Instagram sometimes needs more than 10 seconds when the Inbox is first
+opened), and both Inbox routes allow 60 seconds in all (`maxDuration`). A long
+chain of narrower retries against a slow Meta can still pass 60 seconds and
+then fails like any other error. Repeated cursors and excessive traversal
 fail explicitly instead of silently returning a misleading partial list.
 Recovery performs additional reads, so affected inboxes can load more slowly.
 Only one conversation-list request per account runs in the same mounted inbox.

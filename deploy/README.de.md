@@ -475,6 +475,14 @@ eine offene Seite alle 12 Sekunden nach Liste und Unterhaltung, bis zu
 - Scheitert *Aktualisieren*, bleibt die Liste stehen, und oben steht
   „Unterhaltungen konnten nicht geladen werden“, bis ein Abruf wieder
   klappt. Ein Durchgang alle 2 Minuten, der scheitert, bleibt still.
+- Jede Anfrage der Liste wartet bis zu 20 Sekunden auf Instagram
+  (früher 10), denn beim ersten Öffnen braucht Instagram manchmal länger. Ein
+  Abruf der Liste oder einer Unterhaltung darf auf dem Server höchstens 60
+  Sekunden dauern. Braucht die Liste mehrere Anfragen nacheinander, etwa
+  weil die Seite eine Unterhaltung einkreist, die Instagram nicht vollständig
+  liefert, und antwortet Instagram dabei langsam, kann das trotzdem zu lang
+  werden. Dann steht wie bisher „Unterhaltungen konnten nicht geladen
+  werden“.
 - Senden von Hand ist nie gesperrt und zählt nicht mit.
 - Ein offenes, benutztes Postfach liest etwa 30-mal in der Stunde die Liste,
   dazu einmal je neue Nachricht in der offenen Unterhaltung. Wer viele

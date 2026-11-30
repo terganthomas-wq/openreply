@@ -160,6 +160,24 @@ describe("Instagram conversation recovery (upstream #60)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("gives every list request 20 seconds before it is given up (R2L1)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    // Several pages, and a page narrowed down around the broken 42nd entry.
+    const fetchMock = installGraph([41], 55, 5);
+    const result = await getConversations(token, "owner");
+    expect(result).toHaveLength(50);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(10);
+    expect(timeout).toHaveBeenCalledTimes(fetchMock.mock.calls.length);
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual(
+      fetchMock.mock.calls.map(() => 20_000)
+    );
+    // Each request carries the signal of its own timeout.
+    expect(fetchMock.mock.calls.map(([, init]) => init?.signal)).toEqual(
+      timeout.mock.results.map((entry) => entry.value)
+    );
+  });
+
   it("returns an actually empty inbox without manufacturing placeholders", async () => {
     installGraph([], 0);
     expect(await getConversations(token, "owner")).toEqual([]);

@@ -24,8 +24,15 @@ vi.mock("@/lib/auth", () => ({ getCurrentWorkspaceId: mockWorkspaceId }));
 vi.mock("@/lib/queue/client", () => ({ getRedisConnection: () => state.redis }));
 vi.mock("@/lib/meta/oauth", () => ({ decryptToken: () => "local-test-token" }));
 
-import { GET as listConversations, POST as sendReply } from "../app/api/instagram/conversations/route";
-import { GET as readThread } from "../app/api/instagram/conversations/[id]/route";
+import {
+  GET as listConversations,
+  POST as sendReply,
+  maxDuration as listMaxDuration,
+} from "../app/api/instagram/conversations/route";
+import {
+  GET as readThread,
+  maxDuration as threadMaxDuration,
+} from "../app/api/instagram/conversations/[id]/route";
 import { inboxReadKey } from "../lib/inbox/read-budget";
 import { accountPauseKey } from "../lib/queue/account-pause";
 import { FakeRedis } from "./helpers/fake-redis";
@@ -398,6 +405,13 @@ describe("GET /api/instagram/conversations/[id]", () => {
     expect((await list()).status).toBe(429);
     // 39 list pages and the one thread read; nothing after the budget.
     expect(graphCalls).toHaveLength(40);
+  });
+});
+
+describe("how long the Inbox routes may run (R2L1)", () => {
+  it("allows 60 seconds for the list and for a thread", () => {
+    expect(listMaxDuration).toBe(60);
+    expect(threadMaxDuration).toBe(60);
   });
 });
 

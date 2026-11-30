@@ -14,6 +14,10 @@ import {
 } from "@/lib/instagram/provider";
 import { createInstagramContext } from "@/lib/instagram/provider";
 
+// The thread read has no timeout of its own: 60 seconds in all, as the list
+// route allows.
+export const maxDuration = 60;
+
 export interface ThreadMessage {
   id: string;
   text: string;
