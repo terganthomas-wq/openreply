@@ -234,3 +234,50 @@ describe("GET /api/health and a messaging silence", () => {
     ]);
   });
 });
+
+// S9-D1: the queue and worker checks moved to lib/ops/service-health.ts,
+// shared with the service alarm. The answers stay as they were.
+describe("GET /api/health, queue and worker, after the move", () => {
+  it("reports the queue's counts while it moves", async () => {
+    getJobCounts.mockResolvedValue({ waiting: 2, active: 1, delayed: 4, failed: 0 });
+    const response = await GET(request("Bearer health-test-secret"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).checks.queue).toEqual({
+      status: "ok",
+      counts: { waiting: 2, active: 1, delayed: 4, failed: 0 },
+    });
+    expect(getJobCounts).toHaveBeenCalledWith("waiting", "active", "delayed", "failed");
+  });
+
+  it("answers 503 for jobs waiting with none active, in the same words", async () => {
+    getJobCounts.mockResolvedValue({ waiting: 30, active: 0, delayed: 1, failed: 2 });
+    const response = await GET(request("Bearer health-test-secret"));
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body.status).toBe("degraded");
+    expect(body.checks.queue).toEqual({
+      status: "error",
+      detail: "30 jobs waiting with none active — the worker is not consuming",
+      counts: { waiting: 30, active: 0, delayed: 1, failed: 2 },
+    });
+  });
+
+  it("reports a queue that cannot be read with the error's message", async () => {
+    getJobCounts.mockRejectedValue(new Error("Connection is closed."));
+    const response = await GET(request("Bearer health-test-secret"));
+    expect(response.status).toBe(503);
+    expect((await response.json()).checks.queue).toEqual({ status: "error", detail: "Connection is closed." });
+  });
+
+  it("reads a worker check that throws as no worker, with its message", async () => {
+    getWorkerHealth.mockRejectedValue(new Error("Redis timeout"));
+    const response = await GET(request("Bearer health-test-secret"));
+    expect(response.status).toBe(503);
+    expect((await response.json()).checks.worker).toEqual({
+      healthy: false,
+      heartbeat: null,
+      ageMs: null,
+      error: "Redis timeout",
+    });
+  });
+});

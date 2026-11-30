@@ -24,6 +24,10 @@ const { mockPrisma, redis } = vi.hoisted(() => ({
 
 vi.mock("@/lib/db/client", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/queue/client", () => ({ getRedisConnection: () => redis.current }));
+// S9-D1: the cron's service alarm step has its own tests (service-alarm.test.ts).
+vi.mock("@/lib/ops/service-alarm", () => ({
+  runServiceAlarmCronStep: vi.fn(async () => ({ outcome: "healthy" })),
+}));
 // The real reminder, so the cron test can make it fail once.
 vi.mock("@/lib/review-login/expiry", async (importOriginal) => {
   const real = await importOriginal<typeof import("../lib/review-login/expiry")>();

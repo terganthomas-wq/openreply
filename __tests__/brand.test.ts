@@ -57,6 +57,7 @@ import {
   buildMessagingSilenceAlertEmail,
   buildMessagingSilenceAllClearEmail,
 } from "../lib/ops/messaging-silence-email";
+import { buildServiceAlarmEmail } from "../lib/ops/service-alarm-email";
 
 const ROOT = path.join(__dirname, "..");
 const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8");
@@ -246,6 +247,7 @@ const BRANDED_SOURCES = [
   "lib/ops/connection-alert-email.ts",
   "lib/ops/connection-all-clear-email.ts",
   "lib/ops/messaging-silence-email.ts",
+  "lib/ops/service-alarm-email.ts",
 ];
 
 /** A source without its comments: block and JSX comments, and // lines. */
@@ -381,6 +383,26 @@ describe("the e-mails", () => {
             taps,
           })
         );
+      }
+      // S9-D1: the service alarm.
+      for (const diagnosticsUrl of ["https://app.example.test/diagnostics", null]) {
+        for (const mail of ["alert", "reminder"] as const) {
+          emails.push(
+            buildServiceAlarmEmail({
+              locale,
+              mail,
+              since: LOST,
+              signals: [
+                { signal: "worker", since: LOST },
+                { signal: "queue", since: LOST },
+                { signal: "database", since: LOST },
+              ],
+              diagnosticsUrl,
+            })
+          );
+        }
+        emails.push(buildServiceAlarmEmail({ locale, mail: "all-clear", since: LOST, endedAt: BACK, diagnosticsUrl }));
+        emails.push(buildServiceAlarmEmail({ locale, mail: "redis-down", diagnosticsUrl }));
       }
     }
     return emails;

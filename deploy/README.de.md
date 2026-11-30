@@ -1447,8 +1447,9 @@ node deploy/make-env.mjs <ordner>
   Variable in Vercel (Projekt von vor dieser Änderung), bleibt die Oberfläche
   englisch: ergänzen und neu deployen.
 - Beide Dateien enthalten `OPERATOR_EMAILS` (deine Login-Adresse): wer die
-  E-Mails zum Demo-Arbeitsbereich der App-Prüfung bekommt. Optional, nur für
-  die App-Prüfung: `REVIEW_LOGIN_*` (siehe *Prüfer-Login*). Das Passwort
+  E-Mails zum Demo-Arbeitsbereich der App-Prüfung bekommt, und den Alarm,
+  wenn der DM-Server nicht antwortet. Optional, nur für die App-Prüfung:
+  `REVIEW_LOGIN_*` (siehe *Prüfer-Login*). Das Passwort
   bleibt in `meine-zugangsdaten.env`, `vercel.env` bekommt nur seinen Hash,
   `worker.env` nichts davon.
 
@@ -2029,6 +2030,85 @@ später wieder, braucht sie keine zweite Migration für dieselben Spalten.
   not exist“; davor schützt `update-worker.sh`.
 - Nie `git reset` oder Force-Push auf `main`: `update-worker.sh` bricht dann
   beim Fast-Forward (`git merge --ff-only`) ab.
+
+## Alarm, wenn der DM-Server nicht antwortet
+
+Die Mails zu Instagram (*Verbindung verloren*, *Nachrichten kommen nicht an*)
+schickt der Worker selbst. Fällt der Worker ganz aus, kommen sie also nicht.
+Dafür gibt es diesen Alarm. Er läuft in der Web-App bei Vercel
+(`lib/ops/service-alarm.ts`, Englisch in `docs/service-alarm.md`). Die Mail
+geht an `OPERATOR_EMAILS`, ohne die Variable an die Login-Adressen aus
+`ALLOWED_EMAILS`. Vercel braucht dafür `RESEND_API_KEY` und `EMAIL_FROM`, die
+es für die Anmeldung ohnehin hat.
+
+**Wann eine Mail kommt.** Wenn mindestens eins davon gilt:
+- Der DM-Server (der Worker) meldet sich seit mehr als 10 Minuten nicht.
+- Seine Warteschlange steht: Aufträge warten, aber keiner läuft. Das muss bei
+  zwei Prüfungen gelten, die mindestens 10 Minuten auseinanderliegen.
+- Die Datenbank antwortet nicht. Entweder erreicht der Worker sie in zwei
+  Runden nacheinander nicht, also 30 bis 60 Minuten lang. Oder die tägliche
+  Prüfung am Morgen erreicht sie zweimal im Abstand von 10 Sekunden nicht.
+  Dieser Befund gilt dann, bis eine neuere Prüfung die Datenbank erreicht.
+- Redis, die Warteschlange selbst, antwortet zweimal im Abstand von 3
+  Sekunden nicht.
+
+**Wann geprüft wird.**
+- Nach einer Meldung von Instagram, höchstens alle 5 Minuten. Die Prüfung
+  läuft erst, wenn Meta seine Antwort hat. Die Antwort an Meta hängt nie
+  davon ab.
+- Jeden Morgen mit dem täglichen Cron (05:00 UTC; Vercel startet ihn
+  irgendwann in dieser Stunde).
+- In einer ruhigen Nacht kommt die Mail deshalb erst mit der nächsten Meldung
+  oder am Morgen.
+- Die Prüfung nach einer Meldung liest nur Redis. Die Datenbank weckt sie
+  nicht. Nur wenn eine Mail rausgeht, schreibt sie einen Eintrag in die
+  *Diagnose*. Ob die Datenbank antwortet, prüfen der Worker am Anfang jeder
+  Runde und der Cron. Beide wecken sie ohnehin.
+- `/api/health` löst keinen Alarm aus.
+
+**Welche Mails.**
+- Die erste Mail, sobald etwas davon gilt. Solange es dauert, alle 12
+  Stunden eine Erinnerung. Ist alles wieder in Ordnung, eine Entwarnung.
+- Eine Mail nennt alles, was gerade gilt, mit der Zeit, seit wann.
+- Kommt innerhalb einer Stunde nach der Entwarnung wieder etwas, wartet die
+  nächste Mail, bis die Stunde um ist.
+- In der Mail stehen keine Namen, keine Kommentare, keine Adresse eines
+  Servers und kein Fehlertext. Nur was nicht stimmt, seit wann, was das
+  heißt, was zu tun ist und ein Link zur *Diagnose*.
+- Zu jeder Mail steht in der *Diagnose* „Service alarm: … e-mail sent …“.
+- Antwortet Redis nicht, weiß das Tool nichts über frühere Mails. Dann kommt
+  höchstens alle 12 Stunden eine Mail, und danach keine Entwarnung. Lädt die
+  *Diagnose* wieder, ist Redis zurück. Mit SMTP statt Resend kommt diese Mail
+  nur vom Cron am Morgen.
+- Ist Redis ganz weg, wartet auch die Annahme der Meldungen auf Redis, und
+  nach einer Meldung wird nicht geprüft. Die Mail kommt dann vom Cron am
+  Morgen. Ist Redis voll (die 30 MB von Redis Free), kommt sie mit der
+  nächsten Meldung.
+
+**Wenn die Mail kommt.**
+1. *Diagnose* öffnen (der Link steht in der Mail).
+2. Auf dem Server `pm2 status` und `pm2 logs openreply-worker --lines 50`.
+   Läuft der Worker nicht: `pm2 restart openreply-worker`.
+3. Ist der Server selbst nicht erreichbar, in der Konsole von Oracle Cloud
+   nachsehen, ob die VM läuft, und sie dort starten.
+4. Antwortet die Datenbank nicht, bei Neon nachsehen, ob das Kontingent
+   aufgebraucht ist.
+5. Danach kommt von selbst die Entwarnung. Kommentare beantwortet der Worker
+   innerhalb ihrer 7 Tage noch, Button-Tipps innerhalb von 24 Stunden. Die
+   Kommentar-Suche findet Kommentare der letzten 72 Stunden.
+
+**Geplante Pausen.** Hältst du den Worker absichtlich länger als 10 Minuten
+an, kommt auch eine Mail, und danach die Entwarnung. Ein Update mit
+`update-worker.sh` startet den Worker nur kurz neu. Das löst in der Regel
+keinen Alarm aus.
+
+**Ausrollen und Zurückrollen.** Bis „Worker now at …“ schreibt der alte
+Worker den Zeitpunkt seines letzten Lebenszeichens und seine Prüfung der
+Datenbank noch nicht. In dieser Zeit gilt der Worker erst als stumm, wenn
+sein Lebenszeichen bei zwei Prüfungen im Abstand von 10 Minuten fehlt. Nach
+einem Zurückrollen kommen keine Alarm-Mails mehr. Die Schlüssel in Redis
+(`ops:alarm:*`, `health:worker:dm:last`, `health:worker:dm:db`) laufen von
+selbst ab, spätestens nach 30 Tagen.
 
 ## Prüfen, ob alles läuft
 

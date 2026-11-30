@@ -23,7 +23,7 @@ import { resolveLocale } from "@/lib/i18n";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashedRecipient } from "@/lib/ops/incident-mail";
 import { mailTransportFromEnv, type MailResult, type MailTransport } from "@/lib/ops/mail";
-import { operatorEmails } from "@/lib/ops/operators";
+import { operatorRecipients } from "@/lib/ops/operators";
 import { buildReviewExpiryEmail } from "@/lib/ops/review-login-expiry-email";
 import { readReviewLoginConfig, reviewDaysLeft } from "./config";
 import { logReviewLoginEvent } from "./events";
@@ -34,8 +34,6 @@ type Env = Record<string, string | undefined>;
 export type ReviewExpiryReminder = 14 | 3;
 const CLAIM_TTL_SECONDS = 40 * 24 * 60 * 60;
 const REDIS_TIMEOUT_MS = 3000;
-const MAX_RECIPIENTS = 20;
-const ADDRESS = /^[^@\s,;<>()"']+@[^@\s,;<>()"']+\.[^@\s,;<>()"']+$/;
 
 export type ReviewExpiryOutcome =
   | "off"
@@ -57,16 +55,12 @@ export function dueReminder(daysLeft: number): ReviewExpiryReminder | null {
   return null;
 }
 
-/** OPERATOR_EMAILS, otherwise the addresses of ALLOWED_EMAILS. */
+/**
+ * OPERATOR_EMAILS, otherwise the addresses of ALLOWED_EMAILS: the
+ * installation's operators, as for the service alarm (lib/ops/operators.ts).
+ */
 export function reviewExpiryRecipients(env: Env = process.env): string[] {
-  const operators = operatorEmails(env);
-  if (operators.length > 0) return operators;
-  const seen = new Set<string>();
-  for (const entry of (env.ALLOWED_EMAILS ?? "").split(",")) {
-    const address = entry.trim().toLowerCase();
-    if (address && ADDRESS.test(address)) seen.add(address);
-  }
-  return [...seen].slice(0, MAX_RECIPIENTS);
+  return operatorRecipients(env);
 }
 
 function withTimeout<T>(promise: Promise<T>): Promise<T> {

@@ -1,6 +1,6 @@
 import { createDMWorker } from "@/lib/queue/dm-worker";
 import { startMetaUsageReports } from "@/lib/ops/meta-usage";
-import { recordWorkerHeartbeat } from "@/lib/ops/worker-health";
+import { checkWorkerDatabase, recordWorkerHeartbeat } from "@/lib/ops/worker-health";
 import { reconcileComments } from "@/lib/polling/comment-reconciler";
 import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
 import { checkInstagramConnections } from "@/lib/instagram/connection-check";
@@ -48,6 +48,19 @@ void heartbeat();
 const heartbeatTimer = setInterval(() => void heartbeat(), HEARTBEAT_INTERVAL_MS);
 
 async function poll() {
+  // S9-D1: whether the database answers, for the service alarm in the web
+  // app (lib/ops/service-alarm.ts), which must not wake the database itself.
+  // First and on its own: the poll wakes the database anyway.
+  try {
+    const database = await checkWorkerDatabase({ intervalMs: POLL_INTERVAL_MS });
+    if (!database.ok) {
+      console.error(`[DM Worker] Database check failed (${database.failures} in a row)`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("[DM Worker] Database check not recorded:", message);
+  }
+
   // A1: one cheap read of each connected account's own node, so a
   // connection Meta dropped opens an incident and e-mails the owners
   // (lib/instagram/connection-check.ts). Before the sweep, on its own: a

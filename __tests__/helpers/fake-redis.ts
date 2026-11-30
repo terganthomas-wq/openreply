@@ -1,7 +1,8 @@
 /**
  * An in-memory stand-in for the few Redis commands the account pause, the
- * usage warnings, the unsent-message marker (B6) and the register of the
- * app's own sends (B5) use, with expiry on the (possibly faked) clock.
+ * usage warnings, the unsent-message marker (B6), the register of the
+ * app's own sends (B5), the worker's heartbeat and the service alarm (S9-D1)
+ * use, with expiry on the (possibly faked) clock.
  *
  * `eval` runs the account pause's script (lib/queue/account-pause.ts) the way
  * its Lua does: set or extend, never shorten. It also runs the counter of the
@@ -141,6 +142,28 @@ export class FakeRedis {
     return [...set.members.values()].filter(
       (score) => (exclusive ? score > from : score >= from) && score <= to
     ).length;
+  }
+
+  /**
+   * S9-D1: the worker's heartbeat writes its two keys in one MULTI
+   * (lib/ops/worker-health.ts). Only SET, run in order on exec, with
+   * ioredis's [error, result] pairs.
+   */
+  multi() {
+    const steps: Array<() => Promise<unknown>> = [];
+    const chain = {
+      set: (key: string, value: string, ...args: (string | number)[]) => {
+        steps.push(() => this.set(key, value, ...args));
+        return chain;
+      },
+      exec: async (): Promise<[Error | null, unknown][]> => {
+        this.commands.push(`MULTI ${steps.length}`);
+        const results: [Error | null, unknown][] = [];
+        for (const step of steps) results.push([null, await step()]);
+        return results;
+      },
+    };
+    return chain;
   }
 
   pipeline() {

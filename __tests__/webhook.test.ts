@@ -7,13 +7,21 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { mockPrisma, processWebhook } = vi.hoisted(() => ({
+const { mockPrisma, processWebhook, afterMock, alarmCheck } = vi.hoisted(() => ({
   mockPrisma: { operationalEvent: { create: vi.fn() } },
   processWebhook: vi.fn(),
+  afterMock: vi.fn(),
+  alarmCheck: vi.fn(),
 }));
 // The route's database and its processing, for the route tests at the end.
 vi.mock("@/lib/db/client", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/queue/process-webhook", () => ({ processInstagramWebhook: processWebhook }));
+// S9-D1: what the route schedules after its answer, never run here.
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: afterMock,
+}));
+vi.mock("@/lib/ops/service-alarm", () => ({ runServiceAlarmCheck: alarmCheck }));
 
 import { POST as webhookRoute } from "../app/api/webhook/route";
 import {
@@ -803,6 +811,8 @@ describe("the webhook route", () => {
   beforeEach(() => {
     mockPrisma.operationalEvent.create.mockReset().mockResolvedValue({});
     processWebhook.mockReset().mockResolvedValue(undefined);
+    afterMock.mockReset();
+    alarmCheck.mockReset();
   });
 
   it.each([
@@ -813,6 +823,8 @@ describe("the webhook route", () => {
 
     expect(response.status).toBe(401);
     expect(processWebhook).not.toHaveBeenCalled();
+    // S9-D1: no service alarm check for a delivery that is not Meta's.
+    expect(afterMock).not.toHaveBeenCalled();
     expect(mockPrisma.operationalEvent.create).toHaveBeenCalledTimes(1);
     const [{ data }] = mockPrisma.operationalEvent.create.mock.calls[0];
     expect(data).toEqual({
@@ -839,5 +851,32 @@ describe("the webhook route", () => {
     await expect(response.json()).resolves.toEqual({ success: true });
     expect(processWebhook).toHaveBeenCalledWith({ payload: JSON.parse(body), provider: "META" });
     expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("schedules the service alarm check after the answer, only for a valid signature (S9-D1)", async () => {
+    const response = await post(body, sign(body));
+
+    expect(afterMock).toHaveBeenCalledTimes(1);
+    expect(afterMock).toHaveBeenCalledWith(alarmCheck);
+    // Scheduled, not run: the answer never waits for it.
+    expect(alarmCheck).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true });
+  });
+
+  it("answers as before when the check cannot be scheduled or the processing fails", async () => {
+    afterMock.mockImplementation(() => {
+      throw new Error("`after` was called outside a request scope");
+    });
+    const response = await post(body, sign(body));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true });
+
+    afterMock.mockReset();
+    processWebhook.mockRejectedValueOnce(new Error("Redis down"));
+    const failed = await post(body, sign(body));
+    expect(failed.status).toBe(500);
+    await expect(failed.json()).resolves.toEqual({ success: false, error: "Webhook processing failed" });
+    expect(afterMock).toHaveBeenCalledTimes(1);
   });
 });

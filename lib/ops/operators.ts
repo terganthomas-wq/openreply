@@ -25,6 +25,26 @@ export function operatorEmails(
   return [...seen];
 }
 
+/**
+ * Who gets the e-mails about the installation itself: OPERATOR_EMAILS,
+ * otherwise the addresses of ALLOWED_EMAILS (the login addresses), each once,
+ * lower case, at most 20. The reminders before the app review sign-in ends
+ * (lib/review-login/expiry.ts) and the service alarm (S9-D1,
+ * lib/ops/service-alarm.ts) go to them.
+ */
+export function operatorRecipients(
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const operators = operatorEmails(env);
+  if (operators.length > 0) return operators;
+  const seen = new Set<string>();
+  for (const entry of (env.ALLOWED_EMAILS ?? "").split(",")) {
+    const address = entry.trim().toLowerCase();
+    if (address && ADDRESS.test(address)) seen.add(address);
+  }
+  return [...seen].slice(0, MAX_OPERATORS);
+}
+
 /** Whether an address belongs to an operator of this installation. */
 export function isOperator(
   email: string | null | undefined,

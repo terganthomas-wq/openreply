@@ -1,9 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import {
   parseCommentEvents,
   verifyWebhookSignature,
 } from "@/lib/meta/webhook";
+import { runServiceAlarmCheck } from "@/lib/ops/service-alarm";
 import { processInstagramWebhook } from "@/lib/queue/process-webhook";
 
 
@@ -50,6 +51,15 @@ export async function POST(request: NextRequest) {
       { success: false, error: "Invalid signature" },
       { status: 401 }
     );
+  }
+
+  // S9-D1: once the answer is sent, whether the DM server still answers
+  // (lib/ops/service-alarm.ts): Redis only, at most one check per 5 minutes
+  // across instances. The answer to Meta never depends on it.
+  try {
+    after(runServiceAlarmCheck);
+  } catch {
+    // Outside a request (a test calling the route directly): no check.
   }
 
   let payload: unknown;

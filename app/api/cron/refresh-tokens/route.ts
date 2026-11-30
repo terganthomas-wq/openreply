@@ -2,9 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
 import { refreshLongLivedToken } from "@/lib/meta/client";
+import { runServiceAlarmCronStep } from "@/lib/ops/service-alarm";
 import { remindReviewLoginExpiry } from "@/lib/review-login/expiry";
 
 const DAYS_BEFORE_EXPIRY = 10;
+
+// S9-D1: the service alarm's database check may wait 10 seconds for a second
+// try, and its mail may take a few more; the token refresh still has room.
+export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
@@ -29,6 +34,20 @@ export async function GET(request: NextRequest) {
       error instanceof Error ? error.message : error
     );
     reviewLoginReminder = "error";
+  }
+
+  // S9-D1: the service alarm's daily check, with a database check of its
+  // own whose result it keeps (lib/ops/service-alarm.ts). Also its own step,
+  // before the database work below, which fails when the database does.
+  let serviceAlarm: string;
+  try {
+    serviceAlarm = (await runServiceAlarmCronStep()).outcome;
+  } catch (error) {
+    console.error(
+      "[Cron] Service alarm check failed:",
+      error instanceof Error ? error.name : "unknown"
+    );
+    serviceAlarm = "error";
   }
 
   const cutoffDate = new Date();
@@ -123,6 +142,7 @@ export async function GET(request: NextRequest) {
       workspacesReset: usageReset.count,
       results,
       reviewLoginReminder,
+      serviceAlarm,
     },
   });
 }
