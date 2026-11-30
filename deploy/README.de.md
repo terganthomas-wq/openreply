@@ -312,8 +312,9 @@ zusätzlich eine E-Mail an `OPERATOR_EMAILS` (ohne die Variable keine).
   neutralen englischen Ersatz: als Bitte ums Folgen „Please follow me first,
   then tap the button below and I'll send it over.“ mit dem Button „i'm
   following“, über dem Link-Button „👇“. Jedes Mal steht dann in der
-  *Diagnose* die Warnung „Built-in text sent: the campaign has no follow
-  request“ oder „… no link text“: Kampagne öffnen, Text ergänzen, speichern.
+  *Diagnose* die Warnung „Built-in text sent: campaign "<Name>" has no
+  follow request“ oder „… no link text“, mit dem Namen der Kampagne: die
+  genannte Kampagne öffnen, Text ergänzen, speichern.
 - Liest jemand die erste DM nur, ohne auf den Button zu tippen, schickt das
   Tool 5 Minuten später den Link nur, wenn Instagrams 24-Stunden-Fenster
   offen ist: Die Person hat in den 24 Stunden davor selbst geschrieben oder

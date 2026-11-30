@@ -291,6 +291,8 @@ function replyWordHintText(
 type RevealAutomation = {
   id: string;
   workspaceId: string;
+  /** S9-C10: for the built-in text warning. */
+  name: string;
   dmMessage: string;
   linkButtonLabel: string | null;
   linkAsTextEnabled?: boolean | null;
@@ -301,18 +303,19 @@ type RevealAutomation = {
 /**
  * B9: a campaign stored without its own follow request or link text got the
  * built-in one (lib/campaigns/fallback-texts.ts). Each time, a WARNING in
- * Diagnostics names what the campaign lacks, so the owner completes it;
- * saving a campaign like that is refused since (lib/campaigns/schema.ts).
+ * Diagnostics names the campaign and what it lacks, so the owner completes
+ * it; saving a campaign like that is refused since (lib/campaigns/schema.ts).
+ * The name is in the message (S9-C10, R2K2): Diagnostics shows no payload.
  * Best effort, like every event: it never fails the send it reports.
  */
 async function logBuiltInText(
-  automation: { id: string; workspaceId: string },
+  automation: { id: string; workspaceId: string; name: string },
   gap: BuiltInTextGap
 ): Promise<void> {
   await logWorkerEvent({
     workspaceId: automation.workspaceId,
     level: "WARNING",
-    message: `Built-in text sent: the campaign has no ${gap}`,
+    message: `Built-in text sent: campaign "${automation.name}" has no ${gap}`,
     payload: { automationId: automation.id },
   });
 }

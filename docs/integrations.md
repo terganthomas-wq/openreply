@@ -159,7 +159,9 @@ curl -X POST https://YOUR-DOMAIN/api/v1/campaigns \
   Otherwise the create is refused with a `400` that names the field, as in
   the editor and the import. The worker's neutral built-in texts
   (`lib/campaigns/fallback-texts.ts`) are only a last resort for campaigns
-  stored before this rule, and each use writes a warning to Diagnostics.
+  stored before this rule, and each use writes a warning to Diagnostics
+  that names the campaign: `Built-in text sent: campaign "<name>" has no
+  follow request` (or `link text`).
 - **Trigger.** `postId` (an Instagram media id), `"matchAnyPost": true` or
   `"pendingNextReel": true`; words with `keywords`, or `"matchAnyWord": true`.
 - **Account.** `instagramAccountId` names one of the workspace's connected

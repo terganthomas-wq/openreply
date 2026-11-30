@@ -4035,8 +4035,12 @@ describe("DM Worker — built-in texts", () => {
     label: "Primary campaign link",
     destinationUrl: "https://example.com",
   };
+  // S9-C10 (R2K2): the warning names the campaign, since Diagnostics shows
+  // no payload.
+  const CAMPAIGN = "Reel guide";
   const withoutTexts = {
     ...mockAutomation,
+    name: CAMPAIGN,
     requireFollow: true,
     followPromptMessage: null,
     followPromptButtonLabel: null,
@@ -4044,7 +4048,7 @@ describe("DM Worker — built-in texts", () => {
     followPromptRetryButtonLabel: null,
     trackedLinks: [link],
   };
-  const linkOnly = { ...mockAutomation, dmMessage: " {link} ", trackedLinks: [link] };
+  const linkOnly = { ...mockAutomation, name: CAMPAIGN, dmMessage: " {link} ", trackedLinks: [link] };
   const lastRecheck = {
     instagramAccountId: "ig_456",
     userId: "commenter_999",
@@ -4059,7 +4063,7 @@ describe("DM Worker — built-in texts", () => {
         workspaceId: "workspace_123",
         source: "WORKER",
         level: "WARNING",
-        message: `Built-in text sent: the campaign has no ${gap}`,
+        message: `Built-in text sent: campaign "${CAMPAIGN}" has no ${gap}`,
         payload: { automationId: "auto_789" },
       },
     };
