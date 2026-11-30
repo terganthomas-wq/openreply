@@ -188,6 +188,20 @@ Let the date pass, or remove the three variables and redeploy: every reviewer
 session ends on its next request. The demo workspace and its account stay (for
 Meta's annual data use check); a new date switches the sign-in on again.
 
-To roll back, switch the sign-in off first, then revert the code and keep the
-migration folder and the schema field. Without the guard, Auth.js would extend
-a live reviewer session like any other for 30 days.
+Without the guard, Auth.js would extend a live reviewer session like any other
+for 30 days. A rollback therefore takes three steps, in this order, and each
+one is required:
+
+1. Switch the sign-in off as above.
+2. End the reviewer sessions. A reviewer row that has seen no request since
+   the switch-off is still in `Session`. Either delete the rows, with the
+   operator's go (`DELETE FROM "Session" WHERE "sessionToken" LIKE 'rv1.%'`),
+   or confirm read-only that none is left: the count of
+   `SELECT count(*) FROM "Session" WHERE "sessionToken" LIKE 'rv1.%'` is 0.
+   Setting a past date by hand counts like removing the variables: a row made
+   under the old date lives up to 24 hours (`REVIEW_SESSION_MAX_MS`,
+   `lib/review-login/config.ts`). Only a date that passes on its own leaves
+   every row already expired.
+3. Only then revert the code, on a branch cut from the live commit (section
+   "Zurückrollen" of `deploy/README.de.md`), and keep the migration folder and
+   the schema field.

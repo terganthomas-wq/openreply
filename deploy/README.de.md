@@ -1708,11 +1708,23 @@ ohne Anfrage nur nach deinem OK mit
 Demo-Arbeitsbereich und das Demo-Konto bleiben für die jährliche
 Datenprüfung (D4); zum erneuten Einschalten reicht ein neues Datum.
 
-**Zurückrollen:** erst ausschalten, dann `git revert` wie unter
-*Zurückrollen*, und zwar ohne die Migration
-`20261127180000_review_demo_workspace` (Ordner und Spalte bleiben). Ohne
-die Prüfung bei jeder Anfrage würde Auth.js eine offene Prüfer-Sitzung wie
-jede andere auf 30 Tage verlängern.
+**Zurückrollen.** Ohne die Prüfung bei jeder Anfrage würde Auth.js eine
+offene Prüfer-Sitzung wie jede andere auf 30 Tage verlängern. Deshalb gehören
+drei Schritte dazu, in dieser Reihenfolge. Jeder ist Pflicht.
+
+1. Ausschalten wie oben.
+2. Die Prüfer-Sitzungen beenden. Eine Prüfer-Zeile, die seit dem Ausschalten
+   keine Anfrage hatte, steht nämlich noch in `Session`. Entweder nach deinem
+   OK `DELETE FROM "Session" WHERE "sessionToken" LIKE 'rv1.%'`, oder nur
+   lesend nachsehen, dass
+   `SELECT count(*) FROM "Session" WHERE "sessionToken" LIKE 'rv1.%'` 0
+   ergibt. Ein Datum, das du von Hand in die Vergangenheit setzt, zählt dabei
+   wie gelöschte Variablen: Eine Zeile vom alten Datum gilt noch bis zu 24
+   Stunden. Nur ein Datum, das von selbst abläuft, lässt keine gültige Zeile
+   übrig.
+3. Erst dann zurückrollen wie unter *Zurückrollen*, also auf einem eigenen
+   Zweig vom Live-Stand. Die Migration `20261127180000_review_demo_workspace`
+   bleibt dabei (Ordner und Spalte bleiben).
 
 ## Worker-Server einrichten
 
@@ -1748,10 +1760,11 @@ deshalb absichtlich.
    und vor `npm ci` oder vor dem Neustart. Es dauert einige Minuten; wer den
    Befehl von einem Werkzeug starten lässt, gibt ihm 10 Minuten Zeit. Am Ende
    steht „Worker now at <sha> …“. Fehlt die Zeile, auf dem Server
-   `tail -n 30 ~/update-worker.log` lesen: Findet
-   `pgrep -f 'update-worker|npm ci'` noch etwas, läuft es noch, dann
-   warten. Sonst die Meldung unten nachschlagen, oder das Skript noch einmal
-   starten.
+   `tail -n 30 ~/update-worker.log` lesen. Dann als eigenen ssh-Befehl
+   `pgrep -fa '[u]pdate-worker|[n]pm ci'` aufrufen: Findet es noch etwas,
+   läuft das Update noch, dann warten. Die eckigen Klammern sorgen dafür, dass
+   `pgrep` nicht die eigene Befehlszeile findet. Sonst die Meldung unten
+   nachschlagen, oder das Skript noch einmal starten.
 
 Was `update-worker.sh` macht: Es läuft nur einmal zur selben Zeit. Es holt
 den neuen Stand (`git fetch`) und legt zuerst nur dessen Ordner
@@ -1827,9 +1840,9 @@ alles da ist, folgen der Fast-Forward auf den neuen Stand, `npm ci`,
 - **„Stopped: another update-worker.sh is still running. Nothing was changed.
   …“** Ein anderer Lauf des Skripts ist noch nicht fertig, etwa einer, dessen
   Verbindung abbrach, oder dessen `npm ci` noch läuft. Das Skript ändert
-  nichts. Warten, bis `pgrep -f 'update-worker|npm ci'` nichts mehr findet, in
-  `tail -n 30 ~/update-worker.log` nachsehen, wie er endete, dann das Skript
-  noch einmal starten.
+  nichts. Warten, bis `pgrep -fa '[u]pdate-worker|[n]pm ci'` als eigener
+  ssh-Befehl nichts mehr findet, in `tail -n 30 ~/update-worker.log`
+  nachsehen, wie er endete, dann das Skript noch einmal starten.
 
 Neuerungen des Originalprojekts holen: auf `self-hosted`
 `git fetch upstream && git merge upstream/main`, dann testen
@@ -1839,15 +1852,39 @@ Neuerungen des Originalprojekts holen: auf `self-hosted`
 
 Eine Down-Migration gibt es nicht: Das Datenbankschema bleibt immer.
 
-1. Auf `self-hosted`: `git revert --no-edit <sha>`, bei mehreren Commits den
-   neuesten zuerst.
-2. Typecheck und Tests.
-3. Ausrollen wie unter *Updates*: Push, auf `success` warten, dann
-   `update-worker.sh`. Auf dem Server ist das ein normaler Fast-Forward auf
-   den Revert. Das gilt auch, wenn `npm ci` am zurückgerollten Stand
-   gescheitert ist und `node_modules` unvollständig ist: Ein Revert bringt
-   keinen neuen Migrationsordner mit, das Skript installiert ihn dann ohne
-   die Prüfung (siehe *Updates*).
+**Solange `self-hosted` weiter ist als der Live-Stand, nie auf `self-hosted`
+zurückrollen und nie `self-hosted:main` pushen.** Ob das so ist, zeigt
+`git fetch -q && git rev-list --count origin/main..self-hosted`. Jede Zahl
+über 0 heißt: Dort liegen Commits, die noch nicht live sind. Ein Revert auf
+`self-hosted` hätte sie als Vorgänger. Sein Push brächte sie also mit live,
+samt ihren Migrationen, ohne Prüfung und ohne dein Ja. Deshalb geht es über
+einen eigenen Zweig vom Live-Stand:
+
+1. `git fetch -q`, dann `git switch -c rollback-<stufe> origin/main`. Prüfen,
+   dass `origin/main` der Live-Stand ist: Es ist der Commit, den die letzte
+   Zeile „Worker now at …“ nennt.
+2. `git revert --no-edit <sha…>`, bei mehreren Commits den neuesten zuerst.
+   Ein Commit mit Migration wird ohne seine Migration zurückgerollt (siehe
+   unten).
+3. Typecheck, Tests und Lint. Dann zwei Prüfungen:
+   `git log --oneline origin/main..HEAD` zeigt nur die Reverts, und
+   `git diff --name-only origin/main HEAD -- prisma/migrations` zeigt nichts.
+4. Genau diesen Stand ausrollen: `git push -q origin "$(git rev-parse HEAD):main"`,
+   auf `success` warten, dann `update-worker.sh` wie unter *Updates*. Auf dem
+   Server ist das ein normaler Fast-Forward auf den Revert. Das gilt auch,
+   wenn `npm ci` am zurückgerollten Stand gescheitert ist und `node_modules`
+   unvollständig ist: Ein Revert bringt keinen neuen Migrationsordner mit, das
+   Skript installiert ihn dann ohne die Prüfung (siehe *Updates*).
+5. Vor dem nächsten Ausrollen:
+   `git switch self-hosted && git merge -s ours rollback-<stufe>`. So ist der
+   nächste Push von `self-hosted` wieder ein Fast-Forward. Der Code auf
+   `self-hosted` bleibt dabei, wie er war. Die zurückgerollte Stufe ist dort
+   also noch drin. Sie geht mit dem nächsten Ausrollen wieder live, deshalb
+   wird sie vorher repariert. Prüfung und Liste dieses Ausrollens nennen sie.
+
+Ist die Zahl 0, liegt auf `self-hosted` nichts, was nicht schon live ist.
+Dann geht der Revert direkt auf `self-hosted`, mit denselben Prüfungen, und
+ausgerollt wird genau dieser Commit wie unter *Updates*. Schritt 5 entfällt.
 
 **Ein Commit mit Migration wird ohne seine Migration zurückgerollt.** Ein
 ausgerollter Migrationsordner wird nie geändert oder gelöscht. Ein bloßes
