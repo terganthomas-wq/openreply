@@ -112,6 +112,11 @@ Copy `.env.example` to `.env` for local work, or set these in Vercel and Railway
 | `REVIEW_LOGIN_EMAIL` | Optional, web app only. The one address of the app review sign-in (Meta's reviewers). All three `REVIEW_LOGIN_*` or none; must not be in `ALLOWED_EMAILS`. See [docs/review-login.md](review-login.md). |
 | `REVIEW_LOGIN_PASSWORD_HASH` | Optional, web app only. scrypt hash of the reviewer password, as `deploy/make-env.mjs` writes it; the plaintext never goes into the app's variables. |
 | `REVIEW_LOGIN_UNTIL` | Optional, web app only. The last day the reviewer sign-in works, `YYYY-MM-DD`, until 23:59:59 UTC. |
+| `LEGAL_PRIVACY_URL` | Optional, web app only. Your own privacy policy, `https://…`. `/privacy` then redirects there; unset, the bundled generic page answers, which names the upstream project as contact. Fixed at build time: redeploy after a change. "Privacy" in the legal links at the bottom of the sidebar and of the sign-in page always points to `/privacy`. |
+| `LEGAL_TERMS_URL` | Optional, web app only. Your own terms, `https://…`, the same way for `/terms` and the "Terms" link. |
+| `LEGAL_DATA_DELETION_URL` | Optional, web app only. Your own data deletion page, `https://…`, the same way for `/data-deletion` (no link of its own). |
+| `LEGAL_IMPRINT_URL` | Optional, web app only. Your legal notice (imprint), `https://…` only. Adds "Legal notice" to the legal links; unset or invalid, the link is left out (an invalid value with one console warning). Redeploy after a change. |
+| `HELP_URL` | Optional, web app only. Where people get help: `https://…` or `mailto:` with one address, for example `mailto:help@example.test`. Adds "Help" to the legal links, the same way. |
 
 **Direct Meta only.** Leave these unset if all accounts use Zernio:
 

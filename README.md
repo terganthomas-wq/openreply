@@ -1,8 +1,9 @@
 > **This fork runs sustainabim DM**, comment-to-DM automation for Instagram
-> based on OpenReply (MIT licence, see [LICENSE](LICENSE)). The product's name
-> lives in `lib/brand.ts`, and the operations handbook (German) is
-> [deploy/README.de.md](deploy/README.de.md). The upstream README follows and
-> describes OpenReply as published upstream.
+> based on OpenReply (MIT licence, see [LICENSE](LICENSE)). The app links the
+> licence text as "Licences" (`/licenses`), at the bottom of the sidebar and of
+> the sign-in page. The product's name lives in `lib/brand.ts`, and the
+> operations handbook (German) is [deploy/README.de.md](deploy/README.de.md).
+> The upstream README follows and describes OpenReply as published upstream.
 
 <div align="center">
 

@@ -5,7 +5,8 @@ import type { StaticMessageKey } from "@/lib/i18n";
 import { getI18n } from "@/lib/i18n/server";
 import { isReviewEmail, readReviewLoginConfig } from "@/lib/review-login/config";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
-import LicenceNote from "@/components/licence-note";
+import { legalLinks } from "@/lib/legal-links";
+import LegalLinks from "@/components/legal-links";
 import { reviewerSignIn } from "./review-actions";
 
 // B1: what ?review= says after the app review sign-in. Only these values
@@ -197,10 +198,9 @@ export default async function LoginPage({
           </div>
         ) : null}
 
-        {/* B9: the licence notice of the project this is based on. */}
-        <p className="mt-6 text-center">
-          <LicenceNote />
-        </p>
+        {/* S9-A2/A3: privacy, terms, legal notice, help and licences, in
+            this tab; the variables are read per request. */}
+        <LegalLinks links={legalLinks(process.env)} className="mt-6 text-center" />
       </div>
     </div>
   );

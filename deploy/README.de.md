@@ -13,12 +13,11 @@ Absendername aller E-Mails und die Texte der Warn-E-Mails ihren Namen. Eine
 E-Mails noch den alten Namen. Der Anzeigename der Meta-App muss gleich
 lauten; ihn nach der App-Prüfung zu ändern, kann eine neue Prüfung auslösen.
 `EMAIL_FROM` gibt nur noch die Absenderadresse vor, ein Name darin zählt
-nicht. Den Hinweis „Basiert auf OpenReply (MIT-Lizenz)“ in der Seitenleiste
-und auf der Anmeldeseite verlangt die MIT-Lizenz; er führt zu `/licenses` mit
-dem ganzen Lizenztext. Interne Namen bleiben, wie sie sind, weil laufende
-Daten an ihnen hängen: das Cookie `openreply-locale`, die Redis-Schlüssel
-`openreply:*`, die Idempotency-Keys der E-Mails, der pm2-Name, das
-Repository und der Ordner.
+nicht. Unten in der Seitenleiste und auf der Anmeldeseite führt „Lizenzen“ zu
+`/licenses` mit dem ganzen Lizenztext (siehe *Rechtliche Links*). Interne
+Namen bleiben, wie sie sind, weil laufende Daten an ihnen hängen: das Cookie
+`openreply-locale`, die Redis-Schlüssel `openreply:*`, die Idempotency-Keys
+der E-Mails, der pm2-Name, das Repository und der Ordner.
 
 **Abmelden.** Unten in der Seitenleiste steht unter dem Namen des
 Arbeitsbereichs „Abmelden“, für alle Rollen und auch im Demo-Arbeitsbereich.
@@ -1330,6 +1329,33 @@ der Hinweis da? „ja“ antworten: Kommt der Link, und ist er als Text
 klickbar? Dasselbe in der App. Zwei bis drei DMs. Zeigt Instagram im
 Browser den Text der Button-Nachricht gar nicht, gibt es als Variante eine
 Eröffnungs-DM als reine Text-DM ohne Button (eine eigene Entscheidung).
+
+## Rechtliche Links
+
+Unten in der Seitenleiste und unten auf der Anmeldeseite steht die Zeile
+„Datenschutz · AGB · Impressum · Hilfe · Lizenzen“. In der Seitenleiste
+öffnen Datenschutz, AGB, Impressum und Hilfe einen neuen Tab, auf der
+Anmeldeseite bleiben sie im selben Tab. „Lizenzen“ öffnet `/licenses` immer im
+selben Tab. Ist die Hilfe eine Mail-Adresse, öffnet sich das Mailprogramm.
+
+Die Ziele kommen aus fünf Variablen, nur in Vercel (*Production*). Keine davon
+ist geheim.
+
+| Variable | Wofür | Ohne sie |
+| --- | --- | --- |
+| `LEGAL_PRIVACY_URL` | `/privacy` leitet dorthin weiter, also auch „Datenschutz“ | der mitgelieferte Text des Originalprojekts |
+| `LEGAL_TERMS_URL` | `/terms` leitet dorthin weiter, also auch „AGB“ | der mitgelieferte Text des Originalprojekts |
+| `LEGAL_DATA_DELETION_URL` | `/data-deletion` leitet dorthin weiter (ohne eigenen Link) | die mitgelieferte Seite |
+| `LEGAL_IMPRINT_URL` | „Impressum“, nur `https://…` | kein Link „Impressum“ |
+| `HELP_URL` | „Hilfe“, `https://…` oder `mailto:` mit einer Adresse | kein Link „Hilfe“ |
+
+Eine Änderung wirkt erst nach einem neuen Build: die Variable in Vercel
+ändern, dann neu deployen. Ein ungültiger Wert (etwa `http://` oder ein
+Leerzeichen) lässt den Link weg, und in den Logs bei Vercel steht eine
+Warnung. Die mitgelieferten Texte nennen das Originalprojekt als Kontakt.
+Deshalb gehören `LEGAL_PRIVACY_URL` und `LEGAL_TERMS_URL` immer dazu. Trag
+alle Werte auch in `meine-zugangsdaten.env` ein, dann behält ein späterer Lauf
+von `make-env.mjs` sie in `vercel.env`.
 
 ## Zugangsdaten
 

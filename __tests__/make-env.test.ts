@@ -271,3 +271,84 @@ describe("the app review sign-in", () => {
     expect(envOf(target, "worker.env").OPERATOR_EMAILS).toBe("owner@example.test");
   });
 });
+
+// S9-A2 (Meta submission plan, part B, Sammel-Stufe): "Impressum" and
+// "Hilfe" in the legal links. LEGAL_IMPRINT_URL and HELP_URL reach vercel.env
+// only, and only with a value of the right form; the worker shows no links.
+describe("the legal links", () => {
+  const BASE = [
+    "APP_URL=https://dm.example.test",
+    "LOGIN_EMAIL=owner@example.test",
+    "DATABASE_URL=postgresql://user:made-up@db.example.test/app?sslmode=require",
+    "REDIS_URL=redis://default:made-up@redis.example.test:6379",
+    `RESEND_API_KEY=${KEY}`,
+  ];
+  const folders: string[] = [];
+
+  /** Runs the script on a folder with these extra lines: its output and both files. */
+  function runWith(lines: string[]) {
+    const target = mkdtempSync(path.join(tmpdir(), "openreply-make-env-legal-"));
+    folders.push(target);
+    writeFileSync(path.join(target, "meine-zugangsdaten.env"), [...BASE, ...lines, ""].join("\n"));
+    const stdout = execFileSync(process.execPath, [SCRIPT, target], { encoding: "utf8" });
+    const env = (name: string): Record<string, string> =>
+      Object.fromEntries(
+        readFileSync(path.join(target, name), "utf8")
+          .split("\n")
+          .filter((line) => line.includes("="))
+          .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)])
+      );
+    return { stdout, vercel: env("vercel.env"), worker: env("worker.env") };
+  }
+
+  afterAll(() => {
+    for (const created of folders) rmSync(created, { recursive: true, force: true });
+  });
+
+  it("writes both to vercel.env only, after the other legal pages", () => {
+    const { stdout, vercel, worker } = runWith([
+      "LEGAL_PRIVACY_URL=https://example.test/privacy",
+      "LEGAL_IMPRINT_URL=https://example.test/legal-notice",
+      "HELP_URL=mailto:help@example.test",
+    ]);
+    expect(vercel.LEGAL_IMPRINT_URL).toBe("https://example.test/legal-notice");
+    expect(vercel.HELP_URL).toBe("mailto:help@example.test");
+    const keys = Object.keys(vercel);
+    expect(keys.slice(keys.indexOf("LEGAL_PRIVACY_URL"), keys.indexOf("LEGAL_PRIVACY_URL") + 3)).toEqual([
+      "LEGAL_PRIVACY_URL",
+      "LEGAL_IMPRINT_URL",
+      "HELP_URL",
+    ]);
+    expect(worker).not.toHaveProperty("LEGAL_IMPRINT_URL");
+    expect(worker).not.toHaveProperty("HELP_URL");
+    expect(stdout).toMatch(/✓ LEGAL_IMPRINT_URL\s+ok/);
+    expect(stdout).toMatch(/✓ HELP_URL\s+ok/);
+  });
+
+  it("takes an https:// page as help too", () => {
+    expect(runWith(["HELP_URL=https://example.test/help"]).vercel.HELP_URL).toBe(
+      "https://example.test/help"
+    );
+  });
+
+  it("writes neither line while both are empty", () => {
+    const { stdout, vercel } = runWith(["LEGAL_IMPRINT_URL=", "HELP_URL="]);
+    expect(vercel).not.toHaveProperty("LEGAL_IMPRINT_URL");
+    expect(vercel).not.toHaveProperty("HELP_URL");
+    expect(stdout).toMatch(/· LEGAL_IMPRINT_URL\s+leer/);
+    expect(stdout).toMatch(/· HELP_URL\s+leer/);
+  });
+
+  it.each([
+    ["http", "http://example.test/legal-notice", "http://example.test/help"],
+    ["no address", "https://", "mailto:help"],
+    ["mail for the legal notice, two addresses for help", "mailto:help@example.test", "mailto:a@example.test,b@example.test"],
+  ])("leaves out a value with %s and says so, the rest is written", (_case, imprint, help) => {
+    const { stdout, vercel } = runWith([`LEGAL_IMPRINT_URL=${imprint}`, `HELP_URL=${help}`]);
+    expect(vercel).not.toHaveProperty("LEGAL_IMPRINT_URL");
+    expect(vercel).not.toHaveProperty("HELP_URL");
+    expect(vercel.NEXTAUTH_URL).toBe("https://dm.example.test");
+    expect(stdout).toContain("✗ LEGAL_IMPRINT_URL        Format prüfen (https://…)");
+    expect(stdout).toContain("✗ HELP_URL                 Format prüfen (https://… oder mailto:Adresse)");
+  });
+});

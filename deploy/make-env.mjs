@@ -51,6 +51,12 @@ LEGAL_PRIVACY_URL=
 LEGAL_TERMS_URL=
 LEGAL_DATA_DELETION_URL=
 
+# Optional: die Links „Impressum“ und „Hilfe“ unten in der Seitenleiste und auf
+# der Anmeldeseite. Impressum: https://…, Hilfe: https://… oder mailto:Adresse.
+# Leer = der Link fehlt.
+LEGAL_IMPRINT_URL=
+HELP_URL=
+
 # Optional, nur für Metas App-Prüfung (Prüfer-Login). Alle drei oder keine.
 # Das Passwort steht nur hier; vercel.env bekommt nur seinen Hash. Mindestens 20 Zeichen.
 # REVIEW_LOGIN_UNTIL: letzter gültiger Tag (JJJJ-MM-TT, UTC). Leer = Prüfer-Login aus.
@@ -71,6 +77,12 @@ const RULES = {
   LEGAL_PRIVACY_URL: [/^https:\/\/\S+$/, "https://…"],
   LEGAL_TERMS_URL: [/^https:\/\/\S+$/, "https://…"],
   LEGAL_DATA_DELETION_URL: [/^https:\/\/\S+$/, "https://…"],
+  // S9-A2: the legal notice and help (lib/legal-links.ts checks them again).
+  LEGAL_IMPRINT_URL: [/^https:\/\/\S+$/, "https://…"],
+  HELP_URL: [
+    /^(https:\/\/\S+|mailto:[^@\s?#/,;<>()"']+@[^@\s?#/,;<>()"']+\.[^@\s?#/,;<>()"']+)$/,
+    "https://… oder mailto:Adresse",
+  ],
 };
 const REQUIRED = ["APP_URL", "LOGIN_EMAIL", "DATABASE_URL", "REDIS_URL", "RESEND_API_KEY"];
 const META = ["META_APP_ID", "META_LOGIN_CONFIG_ID", "FACEBOOK_APP_SECRET"];
@@ -273,6 +285,9 @@ write(path.join(dir, "vercel.env"), [
   ["LEGAL_PRIVACY_URL", pick("LEGAL_PRIVACY_URL")],
   ["LEGAL_TERMS_URL", pick("LEGAL_TERMS_URL")],
   ["LEGAL_DATA_DELETION_URL", pick("LEGAL_DATA_DELETION_URL")],
+  // S9-A2: "Impressum" and "Hilfe" in the legal links; web app only.
+  ["LEGAL_IMPRINT_URL", pick("LEGAL_IMPRINT_URL")],
+  ["HELP_URL", pick("HELP_URL")],
   ["DB_POOL_MAX", "2"],
   ["HEALTH_STUCK_QUEUE_WAITING", "3"],
   // Dashboard and sign-in in German until someone picks another language.

@@ -9,6 +9,7 @@ import { MessagingSilenceBanner } from "@/components/messaging-silence";
 import { pruneInboxCopies } from "@/lib/inbox/copies";
 import type { ConnectionIncident } from "@/lib/instagram/connection-incident";
 import type { MessagingSilenceIncident } from "@/lib/instagram/messaging-silence-incident";
+import type { LegalLink } from "@/lib/legal-links";
 
 interface DashboardShellProps {
   children: React.ReactNode;
@@ -23,6 +24,8 @@ interface DashboardShellProps {
   connectionIncidents?: readonly ConnectionIncident[];
   /** Accounts whose button taps, DMs and read receipts do not arrive (A2): a banner too. */
   messagingSilences?: readonly MessagingSilenceIncident[];
+  /** S9-A2: the sidebar's legal links, read once by the layout (lib/legal-links.ts). */
+  legalLinks?: readonly LegalLink[];
 }
 
 export default function DashboardShell({
@@ -34,6 +37,7 @@ export default function DashboardShell({
   demo = false,
   connectionIncidents = [],
   messagingSilences = [],
+  legalLinks,
 }: DashboardShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const pathname = usePathname();
@@ -56,6 +60,7 @@ export default function DashboardShell({
         workspaceName={workspaceName}
         canManage={canManage}
         demo={demo}
+        legalLinks={legalLinks}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

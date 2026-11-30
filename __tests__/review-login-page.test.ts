@@ -3,7 +3,8 @@
  * the fields a password manager understands. Its notices come from fixed
  * texts for known values of ?review= and ?ended=1; the query string itself is
  * never put on the page. The magic-link form sends the reviewer address to
- * the password form instead of mailing it a link.
+ * the password form instead of mailing it a link. At the bottom, with the
+ * panel on or off, stand the legal links (S9-A2/A3).
  */
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -150,6 +151,56 @@ describe("the magic link", () => {
     expect(mockSignIn).toHaveBeenCalledExactlyOnceWith("resend", {
       email: "owner@example.test",
       redirectTo: "/campaigns",
+    });
+  });
+});
+
+// S9-A2/A3: the legal links at the bottom, in place of the based-on note.
+describe("the legal links", () => {
+  /** The row's links as label and target, and whether any opens a new tab. */
+  function legalRow(markup: string) {
+    const nav = /<nav aria-label="Legal information"[^>]*>(.*?)<\/nav>/.exec(markup)?.[1];
+    expect(nav).toBeDefined();
+    return {
+      links: [...nav!.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(([, href, label]) => [label, href]),
+      newTab: /target=/.test(nav!),
+    };
+  }
+
+  it.each([
+    ["off", false],
+    ["on", true],
+  ])("stand under everything else with the review panel %s", async (_state, on) => {
+    vi.stubEnv("LEGAL_IMPRINT_URL", "");
+    vi.stubEnv("HELP_URL", "");
+    if (on) switchOn();
+    const markup = await html();
+    expect(markup.includes("App review sign-in")).toBe(on);
+    expect(legalRow(markup)).toEqual({
+      links: [
+        ["Privacy", "/privacy"],
+        ["Terms", "/terms"],
+        ["Licences", "/licenses"],
+      ],
+      newTab: false,
+    });
+    expect(markup.lastIndexOf("</form>")).toBeLessThan(markup.indexOf('aria-label="Legal information"'));
+    expect(markup).not.toMatch(/Based on|OpenReply/);
+  });
+
+  it("add the legal notice and help from the variables, read per request, in the same tab", async () => {
+    switchOn();
+    vi.stubEnv("LEGAL_IMPRINT_URL", "https://example.test/legal-notice");
+    vi.stubEnv("HELP_URL", "mailto:help@example.test");
+    expect(legalRow(await html())).toEqual({
+      links: [
+        ["Privacy", "/privacy"],
+        ["Terms", "/terms"],
+        ["Legal notice", "https://example.test/legal-notice"],
+        ["Help", "mailto:help@example.test"],
+        ["Licences", "/licenses"],
+      ],
+      newTab: false,
     });
   });
 });

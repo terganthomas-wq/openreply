@@ -1,10 +1,11 @@
 /**
  * B9 (Meta submission plan, part B): one product name for the interface,
- * the page titles, the home-screen manifest and the e-mails; the licence
- * note of the project it is based on; no upstream advertising. The brand
- * guard keeps "OpenReply", "ManyChat", "Self-hosted", Zernio and the
- * GitHub-star request out of the catalogs and of the pages that show the
- * product, apart from the documented leftovers of unreachable upstream UI.
+ * the page titles, the home-screen manifest and the e-mails; the licence of
+ * the project it is based on, linked as "Lizenzen" (S9-A3); no upstream
+ * advertising. The brand guard keeps "OpenReply", "ManyChat", "Self-hosted",
+ * Zernio and the GitHub-star request out of the catalogs and of the pages
+ * that show the product, apart from the documented leftovers of unreachable
+ * upstream UI.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -16,6 +17,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
 // The sidebar's sign-out (S9-A1) would load Auth.js, which runs only inside Next.js.
 vi.mock("../app/(dashboard)/sign-out-action", () => ({ signOutAction: async () => {} }));
+// The login page signs in through Auth.js too.
+vi.mock("@/lib/auth", () => ({ EMAIL_PROVIDER_ID: "resend", signIn: vi.fn() }));
+vi.mock("../app/login/review-actions", () => ({ reviewerSignIn: async () => {} }));
 vi.mock("@/lib/i18n/server", async () => {
   const { createI18n } = await import("../lib/i18n");
   return { getI18n: async () => createI18n("de") };
@@ -24,9 +28,9 @@ vi.mock("@/lib/i18n/server", async () => {
 import manifest from "../app/manifest";
 import LicensesPage, { generateMetadata } from "../app/licenses/page";
 import { LICENCE_TEXT } from "../app/licenses/licence-text";
+import LoginPage from "../app/login/page";
 import nextConfig from "../next.config";
 import { config as proxyConfig } from "../proxy";
-import LicenceNote, { LICENSES_PATH } from "../components/licence-note";
 import Sidebar from "../components/sidebar";
 import {
   PRODUCT_NAME,
@@ -44,6 +48,7 @@ import ptBR from "../lib/i18n/pt-BR.json";
 import ru from "../lib/i18n/ru.json";
 import zhTW from "../lib/i18n/zh-TW.json";
 import { I18nProvider } from "../lib/i18n/provider";
+import { LICENSES_PATH } from "../lib/legal-links";
 import type { LostTapResult } from "../lib/instagram/lost-tap-state";
 import { buildConnectionAlertEmail, type EmailContent } from "../lib/ops/connection-alert-email";
 import { buildAllClearEmail } from "../lib/ops/connection-all-clear-email";
@@ -116,28 +121,32 @@ describe("the e-mail sender", () => {
   });
 });
 
-describe("the licence note", () => {
+describe("the licence", () => {
   it("keeps the MIT text of LICENSE word for word", () => {
     expect(LICENCE_TEXT.trim()).toBe(read("LICENSE").trim());
     expect(UPSTREAM_PROJECT).toBe("OpenReply");
     expect(UPSTREAM_LICENCE).toBe("MIT");
   });
 
-  it("says what the product is based on and links to the licence", () => {
-    const html = inGerman(createElement(LicenceNote));
-    expect(LICENSES_PATH).toBe("/licenses");
-    expect(html).toMatch(/<a [^>]*href="\/licenses"[^>]*>Basiert auf OpenReply \(MIT-Lizenz\)<\/a>/);
-  });
-
-  it("stands under the workspace in the sidebar, next to the product's name", () => {
+  it("is linked as „Lizenzen“ under the workspace in the sidebar, which names no upstream project", () => {
     const html = inGerman(
       createElement(Sidebar, { isOpen: false, onClose: () => {}, workspaceName: "Studio", canManage: true })
     );
+    expect(LICENSES_PATH).toBe("/licenses");
     expect(html).toContain(`>${PRODUCT_NAME}</a>`);
-    expect(html).toContain("Basiert auf OpenReply (MIT-Lizenz)");
+    // In the same tab: /licenses has its own way back.
+    expect(html).toMatch(/<a href="\/licenses" class="[^"]*">Lizenzen<\/a>/);
+    expect(html.indexOf(">Lizenzen</a>")).toBeGreaterThan(html.indexOf(">Studio</p>"));
+    expect(html).not.toMatch(/OpenReply|Basiert auf|MIT-Lizenz/);
     expect(html).not.toMatch(/Self-hosted|Selbst gehostet|Unterstützt von|zernio/i);
-    // OpenReply only in the licence note.
-    expect(html.match(/OpenReply/g)).toHaveLength(1);
+  });
+
+  it("is linked as „Lizenzen“ at the bottom of the login page, which names no upstream project", async () => {
+    const page = (await LoginPage({ searchParams: Promise.resolve({}) })) as ReactElement;
+    const html = inGerman(page);
+    expect(html).toMatch(/<a href="\/licenses" class="[^"]*">Lizenzen<\/a>/);
+    expect(html).not.toMatch(/OpenReply|Basiert auf|MIT-Lizenz/);
+    expect(html).not.toMatch(/Self-hosted|Selbst gehostet|Unterstützt von|zernio/i);
   });
 
   it("has its own public page with the whole licence", async () => {
@@ -215,7 +224,7 @@ const UPSTREAM_WORDS = /openreply|manychat|self-hosted|selbst gehostet|star the 
 const BRANDED_SOURCES = [
   "components/sidebar.tsx",
   "components/sign-out-button.tsx",
-  "components/licence-note.tsx",
+  "components/legal-links.tsx",
   "app/login/page.tsx",
   "app/verify-request/page.tsx",
   "app/invite/[token]/page.tsx",

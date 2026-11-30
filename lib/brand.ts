@@ -13,7 +13,10 @@
 
 export const PRODUCT_NAME = "sustainabim DM";
 
-/** The open-source project this product is based on, for the licence note only. */
+/**
+ * The open-source project this product is based on, named only on the
+ * licence page (/licenses, linked as "Licences"), and its licence.
+ */
 export const UPSTREAM_PROJECT = "OpenReply";
 export const UPSTREAM_LICENCE = "MIT";
 

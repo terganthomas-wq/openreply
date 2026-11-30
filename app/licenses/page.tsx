@@ -1,8 +1,8 @@
 /**
- * B9: the open-source licence this product is based on, linked from the
- * licence note in the sidebar and on the login page. Public: the proxy's
- * matcher leaves it out and next.config.ts sends it nowhere, so it opens
- * without signing in.
+ * B9: the open-source licence this product is based on, linked as "Licences"
+ * in the legal links of the sidebar and of the login page (S9-A3,
+ * lib/legal-links.ts). Public: the proxy's matcher leaves it out and
+ * next.config.ts sends it nowhere, so it opens without signing in.
  */
 
 import type { Metadata } from "next";

@@ -7,6 +7,7 @@ import DashboardShell from "@/components/dashboard-shell";
 import { auth } from "@/lib/auth";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { prisma } from "@/lib/db/client";
+import { legalLinks } from "@/lib/legal-links";
 import { ensureWorkspaceForUser } from "@/lib/workspace";
 import { canManageWorkspace } from "@/lib/workspace-access";
 import { isReviewToken, SESSION_COOKIE_NAMES } from "@/lib/review-login/cookies";
@@ -94,6 +95,8 @@ export default async function DashboardLayout({
         demo={workspace.reviewDemo}
         connectionIncidents={connectionIncidents}
         messagingSilences={messagingSilences}
+        // S9-A2: the legal notice and help come from the server's variables.
+        legalLinks={legalLinks(process.env)}
       >
         {children}
       </DashboardShell>

@@ -7,13 +7,18 @@
  */
 
 import LanguageSwitcher from "@/components/language-switcher";
-import LicenceNote from "@/components/licence-note";
+import LegalLinks from "@/components/legal-links";
 import SignOutButton from "@/components/sign-out-button";
 import { PRODUCT_NAME } from "@/lib/brand";
 import type { StaticMessageKey } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
+import { legalLinks as legalLinksFor, type LegalLink } from "@/lib/legal-links";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+
+// S9-A2: the row when the dashboard layout passes none: privacy, terms and
+// licences, which are always there.
+const BASIC_LEGAL_LINKS = legalLinksFor({});
 
 // managersOnly: pages that only owners and admins can use; members do not
 // see them in the menu (the page itself says so if they open it).
@@ -59,6 +64,8 @@ interface SidebarProps {
   canManage: boolean;
   /** The app review's demo workspace (B1). */
   demo?: boolean;
+  /** S9-A2: the legal links, from the server's environment (lib/legal-links.ts). */
+  legalLinks?: readonly LegalLink[];
 }
 
 export default function Sidebar({
@@ -67,6 +74,7 @@ export default function Sidebar({
   workspaceName,
   canManage,
   demo = false,
+  legalLinks = BASIC_LEGAL_LINKS,
 }: SidebarProps) {
   const { t } = useI18n();
   const pathname = usePathname();
@@ -131,7 +139,8 @@ export default function Sidebar({
           <p className="text-sm text-foreground truncate">{workspaceName}</p>
           {/* S9-A1: for every reader, in the demo workspace too. */}
           <SignOutButton className="mt-1" />
-          <LicenceNote className="mt-1 inline-block" />
+          {/* S9-A2/A3: privacy, terms, legal notice, help and licences. */}
+          <LegalLinks links={legalLinks} newTab className="mt-2" />
         </div>
       </aside>
     </>
