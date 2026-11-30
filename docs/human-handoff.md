@@ -54,7 +54,8 @@ English demo and German followers both work:
 In the worker's message job, before any campaign looks at the DM. The state
 is written on the job's first run only: a copy of the job (for an account
 pause) sends the confirmation and nothing else, so a copy of an old "start"
-never undoes a later "stop".
+never undoes a later "stop". Nor does a start word on a BullMQ retry of the
+job (see "A database error" below).
 
 - **Hand-off:** `Contact.humanRequestedAt` = the DM's time; a pause with the
   reason `HUMAN_REQUESTED` for the workspace's hours (built in: 72) or until
@@ -66,8 +67,8 @@ never undoes a later "stop".
   (`followup_<campaign>_<person>`) and read-fallback jobs
   (`read_fallback_<account>_<person>_<campaign>`) of the account's campaigns
   are removed. An INFO event `opt-out`.
-- **Start:** only while stopped: the stop time, the opt-out record and the
-  stop tag go. An INFO event `opt-in`.
+- **Start:** only while stopped, and only on the job's first attempt: the
+  stop time, the opt-out record and the stop tag go. An INFO event `opt-in`.
 
 No campaign answers a control word, and it writes no DM log row (rows belong
 to campaigns).
@@ -98,7 +99,17 @@ the DM's account included, fails the message or standby job before anything
 is sent, and BullMQ's retries (after 5 and 15 minutes) handle the DM again,
 so a short outage does not lose the word (the worker log shows the failed
 attempt). The state writes are idempotent and the confirmation is claimed
-per message, so a retry sends no second one.
+per message, so a retry sends no second one. That holds for one word
+repeated, not for an older word that overtakes a newer one: a stop keeps its
+earliest time, so nothing tells whether the person wrote a stop word after
+the start word that failed. A start word on a retry (`attemptsMade > 0`) is
+therefore not applied: the worker logs "Start word not applied: it came in
+again after an error", writes an INFO event `start-not-applied` (without the
+text), sends no confirmation, and no campaign answers the DM.
+The person stays stopped and writes the start word once more; losing a start
+is the safe direction. A stop or hand-off word on a retry is applied as
+before. A job that BullMQ runs again after a worker crash (a stalled job)
+keeps `attemptsMade` at 0 and lifts the stop as before.
 
 ## A pause delays, a stop ends
 

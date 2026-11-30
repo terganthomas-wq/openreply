@@ -7276,6 +7276,8 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
         PREFILL_CONFIRMATIONS.de.start
       );
       expect(events("opt-in")).toHaveLength(1);
+      // The job's first attempt (R6X1 refuses only a retry).
+      expect(events("start-not-applied")).toHaveLength(0);
     });
 
     it("lets a start word from someone who is not stopped go on as any DM", async () => {
@@ -7510,6 +7512,77 @@ describe("DM Worker — B5: the path to a person, the stop word and the pauses",
         expect(mockSendHandoffMail).toHaveBeenCalledTimes(1);
         expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
         expect(mockSendDirectMessage.mock.calls[0][3]).toBe(PREFILL_CONFIRMATIONS.de.handoff);
+      });
+
+      // R6X1: an older start word that comes in again after the error must
+      // not undo a stop word written in between. The stop and hand-off words
+      // above are applied on their retry, the safe direction, and a start
+      // word on its first attempt lifts a stop as before ("lifts a stop on a
+      // start word" above).
+      function stillStopped() {
+        expect(mockPrisma.conversationOptOut.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.contact.updateMany).not.toHaveBeenCalledWith(
+          expect.objectContaining({ data: { automationStoppedAt: null } })
+        );
+        expect(mockPrisma.contactTag.deleteMany).not.toHaveBeenCalled();
+        expect(events("opt-in")).toHaveLength(0);
+        const refused = events("start-not-applied");
+        expect(refused).toHaveLength(1);
+        expect(refused[0]).toMatchObject({
+          level: "INFO",
+          message: "Start word not applied: it came in again after an error, so the person stays opted out",
+        });
+        expect(JSON.stringify(refused)).not.toContain("START");
+        // The stop word's confirmation went out, the start word's never.
+        expect(mockSendDirectMessage.mock.calls.map((call) => call[3])).toEqual([
+          PREFILL_CONFIRMATIONS.de.stop,
+        ]);
+        expect(mockMatchKeywords).not.toHaveBeenCalled();
+      }
+
+      it("R6X1: a start word written in standby that failed once does not lift a stop written before its retry", async () => {
+        contact({ automationStoppedAt: new Date(NOW - 5 * HOUR) });
+        const start = {
+          ...dm("START", { messageId: "mid_start" }),
+          name: "process-standby-message",
+          id: "standby_start",
+        };
+
+        await expect(getProcessor()(start)).rejects.toThrow("Can't reach database server");
+        nothingDone();
+
+        // Two minutes later the person writes „Stopp“, and it is recorded.
+        await expect(getProcessor()(dm("Stopp", { messageId: "mid_stop" }))).resolves.toBeUndefined();
+        expect(mockPrisma.conversationOptOut.createMany).toHaveBeenCalledTimes(1);
+        expect(events("opt-out")).toHaveLength(1);
+
+        // BullMQ runs the start word again 5 minutes after it failed.
+        await expect(getProcessor()({ ...start, attemptsMade: 1 })).resolves.toBeUndefined();
+
+        stillStopped();
+        expect(events("start-not-applied")[0].payload).toMatchObject({
+          kind: "start-not-applied",
+          userId: "commenter_999",
+          contactId: "contact_1",
+          standby: true,
+        });
+      });
+
+      it("R6X1: neither does a start word to an account without DM-trigger campaigns", async () => {
+        mockPrisma.automation.findMany.mockResolvedValue([]);
+        contact({ automationStoppedAt: new Date(NOW - 5 * HOUR) });
+        const start = dm("START", { messageId: "mid_start" });
+
+        await expect(getProcessor()(start)).rejects.toThrow("Can't reach database server");
+        nothingDone();
+
+        await expect(getProcessor()(dm("Stopp", { messageId: "mid_stop" }))).resolves.toBeUndefined();
+        expect(events("opt-out")).toHaveLength(1);
+
+        await expect(getProcessor()({ ...start, attemptsMade: 1 })).resolves.toBeUndefined();
+
+        stillStopped();
+        expect(events("start-not-applied")[0].payload).not.toHaveProperty("standby");
       });
     });
   });

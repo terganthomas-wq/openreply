@@ -5,7 +5,7 @@
  *
  * 1. State, only on the job's first run (a copy for an account pause sends
  *    the confirmation and nothing else, so a copy of an old "start" never
- *    undoes a later "stop"):
+ *    undoes a later "stop"; nor does a start word on a BullMQ retry):
  *    - hand-off: humanRequestedAt, a pause (HUMAN_REQUESTED) for the
  *      workspace's hours or until resumed, the hand-off tag;
  *    - stop: the stop time (an earlier one stays) with its opt-out record
@@ -101,7 +101,8 @@ export type ControlHold = "held" | "window-closed" | "capped";
  * Handle the DM if it is a control word: "handled" (no campaign answers it),
  * or "none" (not one, or a start word from someone who is not stopped).
  * Throws on a database error before the state is written: nothing was sent,
- * and BullMQ's retry handles the DM again.
+ * and BullMQ's retry handles the DM again. A start word on such a retry is
+ * not applied (R6X1): the person stays stopped.
  */
 export async function handleControlMessage({
   job,
@@ -112,7 +113,7 @@ export async function handleControlMessage({
   holdForPause,
   now = Date.now(),
 }: {
-  job: Pick<Job<ProcessMessageJob>, "id" | "data">;
+  job: Pick<Job<ProcessMessageJob>, "id" | "data" | "attemptsMade">;
   account: ControlAccount;
   /** The sender's contact as the job recorded it; null in standby or after a failed write. */
   contact: ContactSummary | null;
@@ -149,6 +150,26 @@ export async function handleControlMessage({
   if (!copyOf && kind === "start" && block?.kind !== "stopped") return "none";
 
   const firstRun = !copyOf && !job.data.pauseRequeue && !job.data.heldRequeue;
+  // R6X1: a start word that comes in again after an error (a BullMQ retry,
+  // 5 and 15 minutes later) never lifts a stop. The person may have written a
+  // stop word in between, and a stop keeps its earliest time, so nothing tells
+  // which word is newer. Losing a start is the safe direction: the person
+  // writes it once more. No confirmation, and no campaign answers the DM. A
+  // stop or hand-off word on a retry is applied as before. A job that BullMQ
+  // runs again after a worker crash keeps attemptsMade at 0 and lifts.
+  if (firstRun && kind === "start" && (job.attemptsMade ?? 0) > 0) {
+    console.log("[Conversation] Start word not applied: it came in again after an error", job.id);
+    await logConversationEvent({
+      workspaceId: account.workspaceId,
+      kind: "start-not-applied",
+      message: "Start word not applied: it came in again after an error, so the person stays opted out",
+      userId: senderId,
+      contactId: person.id,
+      details: standby ? { standby: true } : {},
+    });
+    return "handled";
+  }
+
   let state = block;
   let pausedUntil: Date | null = null;
   if (firstRun) {
