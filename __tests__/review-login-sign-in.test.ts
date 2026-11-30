@@ -252,12 +252,36 @@ describe("clientAddressBucket", () => {
 });
 
 describe("parallel attempts", () => {
-  it("run at most 5 checks for 10 attempts from one address at once", async () => {
+  // The per-instance limit of 2 checks turns 8 of them away before Redis, so
+  // this case says nothing about the counter (R3K1); the next one does.
+  it("run at most 2 checks per instance for 10 attempts from one address at once", async () => {
     const results = await Promise.all(
       Array.from({ length: 10 }, () => attempt("198.51.100.20", { password: "wrong" }))
     );
-    expect(verifySpy.calls).toBeLessThanOrEqual(5);
-    expect(results.every((result) => !result.ok)).toBe(true);
+    expect(verifySpy.calls).toBe(2);
+    expect(results.map((result) => (result.ok ? "ok" : result.reason)).sort()).toEqual([
+      "invalid",
+      "invalid",
+      ...Array<string>(8).fill("unavailable"),
+    ]);
+  });
+
+  // S9-C11 (R3K1): the address is counted before its check (INCR first), so
+  // two attempts at once after 4 failures make one check, not two. Reading
+  // the count first and counting after a failure would let both through.
+  it("count before the check: after 4 failures, 2 attempts at once make 1 check", async () => {
+    for (let i = 0; i < 4; i++) {
+      expect(await outcome(attempt("198.51.100.21", { password: "wrong" }))).toBe("invalid");
+    }
+    verifySpy.calls = 0;
+
+    const results = await Promise.all([
+      outcome(attempt("198.51.100.21", { password: "wrong" })),
+      outcome(attempt("198.51.100.21", { password: "wrong" })),
+    ]);
+
+    expect(verifySpy.calls).toBe(1);
+    expect(results.sort()).toEqual(["invalid", "limited"]);
   });
 
   it("run at most 2 checks at once; a third waits for nothing and hears 'unavailable'", async () => {

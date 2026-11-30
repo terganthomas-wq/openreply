@@ -8675,6 +8675,45 @@ describe("DM Worker — B7: the reply word and the link as text", () => {
           },
         });
       });
+
+      // S9-C15: the two other branches that write the row, also on a row an
+      // earlier tap created (the update branch).
+      it("names the reply word on the row the monthly limit stops", async () => {
+        mockReserveWorkspaceDMSend.mockResolvedValue({
+          allowed: false,
+          reserved: false,
+          remaining: 0,
+          limit: 2000,
+          periodStart: usagePeriodStart,
+        });
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+
+        await getProcessor()(wordTap());
+
+        expect(anySends()).toBe(0);
+        expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: ROW,
+            create: expect.objectContaining({ commentText: "(reply word)", status: "SKIPPED_PLAN_LIMIT" }),
+            update: expect.objectContaining({ commentText: "(reply word)", status: "SKIPPED_PLAN_LIMIT" }),
+          })
+        );
+      });
+
+      it("names the reply word on the row of a link whose send failed", async () => {
+        mockPrisma.automation.findFirst.mockResolvedValue(withWord);
+        mockSendDirectMessageWithLinkButton.mockRejectedValue(new Error("socket hang up"));
+
+        await expect(getProcessor()(wordTap())).rejects.toThrow("socket hang up");
+
+        expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: ROW,
+            create: expect.objectContaining({ commentText: "(reply word)", status: "FAILED" }),
+            update: expect.objectContaining({ commentText: "(reply word)", status: "FAILED" }),
+          })
+        );
+      });
     });
 
     describe("of a paused or stopped person (B5)", () => {

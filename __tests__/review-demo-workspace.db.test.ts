@@ -5,6 +5,8 @@
  * touching any row of another workspace except a PENDING invitation to the
  * reviewer address, which it revokes. A reviewer address that already
  * belongs to a normal workspace is refused with nothing written at all.
+ * The lock itself is checked in review-demo-workspace.test.ts: on this
+ * test's one connection two transactions run one after the other anyway.
  *
  * Skipped without TEST_DATABASE_URL; each run builds its own throwaway schema
  * from prisma/migrations and drops it at the end.
@@ -173,7 +175,11 @@ describe.skipIf(!databaseUrl)("the app review's demo workspace on Postgres", () 
     expect(await counts()).toEqual(before);
   });
 
-  it("creates one workspace for two first sign-ins at the same moment", async () => {
+  // S9-C12 (R3K2): on this one connection the second transaction only
+  // starts once the first committed, so this is a re-entry right behind the
+  // first, not a race; the lock's place is checked in
+  // review-demo-workspace.test.ts.
+  it("finds the workspace for a second first sign-in right behind the first (sequential re-entry)", async () => {
     const [first, second] = await Promise.all([
       ensureReviewDemoWorkspace(REVIEWER),
       ensureReviewDemoWorkspace(REVIEWER),
