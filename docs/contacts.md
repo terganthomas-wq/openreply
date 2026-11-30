@@ -105,14 +105,28 @@ route does it in the same request and asks Instagram nothing
   message id, no text). An original that arrives after its deletion, for
   example a delivery Meta repeats after an error, or one in the same
   delivery as its deletion, is stored without its content, gets no answer and
-  does not update the contact.
+  does not update the contact. The route looks at the marker once more right
+  after it stored a notification with message content (one more MGET, only
+  then), and a message marked by now loses its content in that row at once,
+  written only while the row is as stored, and gets no job. The deletion sets
+  its marker before it searches the stored notifications, so an original and
+  its deletion handled at the same moment on two instances never leave the
+  original's copy behind. Should Redis fail at that look, the row is kept as
+  stored; should the write fail, nothing answers the message and the row
+  keeps its content until the [retention](retention.md) deletes it.
 - Diagnostics shows one INFO event, "Unsent message: its stored text was
   removed", with counts only: no text, no Instagram id. A deletion Meta
   delivers again changes nothing and writes no second event.
 - A database or Redis that is briefly unreachable fails the webhook (500), so
-  Meta delivers it again; every step can run twice. Any other error writes the
-  ERROR event "Unsent message clean-up failed: <error class and code>", and the
-  webhook is answered 200, since a repeat would fail the same way.
+  Meta delivers it again; every step can run twice. So does a Redis error
+  reply that passes: OOM (Redis Free is full under `noeviction`), READONLY,
+  LOADING, BUSY, TRYAGAIN, MASTERDOWN, CLUSTERDOWN or MISCONF. When only the
+  Redis steps fail (the marker, the jobs), the DM log and stored-notification
+  steps, which need no Redis, still run first, and then that Redis error is
+  thrown; the marker, the jobs and the INFO event follow with the
+  redelivery that gets through. Any other error writes the ERROR event
+  "Unsent message clean-up failed: <error class and code>", and the webhook
+  is answered 200, since a repeat would fail the same way.
 - Kept: the contact and its last interaction (neither holds message text). A
   DM without text has no job with content (its job records the sender only),
   and a button tap holds no text either. The account's own unsent messages

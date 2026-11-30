@@ -5,8 +5,10 @@
  * `messaging` and in `standby` through jsonb containment, within 30 days,
  * and changes nothing else in them or in other rows; the DM log rows of that
  * DM lose their text and a waiting reply is logged FAILED; a second run
- * changes nothing; and two messages of one stored notification unsent at
- * the same time both lose their content.
+ * changes nothing; two messages of one stored notification unsent at the
+ * same time both lose their content; the route's look after its insert
+ * writes the row with the same guard (S9-C3); and a marker that Redis
+ * refuses still lets the database steps run (S9-C4).
  *
  * Redis (the marker) is an in-memory stand-in and the queue a map. Skipped
  * without TEST_DATABASE_URL; each run builds its own throwaway schema from
@@ -44,7 +46,9 @@ vi.mock("@/lib/queue/client", () => ({
 }));
 
 import {
+  redactMessageInPayload,
   removeUnsentCopies,
+  scrubWebhookEvent,
   UNSENT_EVENT_MESSAGE,
   UNSENT_NOT_SENT,
   unsentJobIds,
@@ -328,5 +332,86 @@ describe.skipIf(!databaseUrl)("the clean-up of an unsent DM on Postgres", () => 
       });
     expect((await write(pair)).count).toBe(0);
     expect((await write(both)).count).toBe(1);
+  });
+
+  // S9-C3 (R5K3, R5L2): the webhook route's look right after its insert
+  // writes the row it stored with the same guard.
+  it("writes the row a route just stored only while it is as stored, and reads it again after a parallel writer", async () => {
+    const stored = payloadOf(
+      entryOf(ACCOUNT.instagramId, {
+        messaging: [fromPerson({ mid: "mid_race_1", text: "eins" }), fromPerson({ mid: "mid_race_2", text: "zwei" })],
+      })
+    );
+    await state.db.webhookEvent.create({
+      data: { id: "race", object: "instagram", createdAt: NOW, payload: stored as Prisma.InputJsonValue },
+    });
+    // Another writer (a clean-up of the second message) changes the row
+    // after the route stored it and before its write.
+    const byOther = redactMessageInPayload(stored, new Set(["mid_race_2"]))!;
+    await state.db.webhookEvent.update({ where: { id: "race" }, data: { payload: byOther as Prisma.InputJsonValue } });
+    const asStored = { id: "race", payload: stored as Prisma.JsonValue };
+
+    expect(await scrubWebhookEvent(asStored, new Set(["mid_race_1"]))).toBe(true);
+
+    const both = payloadOf(
+      entryOf(ACCOUNT.instagramId, {
+        messaging: [
+          { ...fromPerson({}), message: { mid: "mid_race_1", redacted: true } },
+          { ...fromPerson({}), message: { mid: "mid_race_2", redacted: true } },
+        ],
+      })
+    );
+    expect(await storedPayload("race")).toEqual(both);
+    // The deletion's own clean-up got there first: nothing left to write.
+    expect(await scrubWebhookEvent(asStored, new Set(["mid_race_1"]))).toBe(false);
+    expect(await storedPayload("race")).toEqual(both);
+  });
+
+  // S9-C4 (R5L1): a full Redis refuses the marker; the database steps run anyway.
+  it("removes the content when the marker cannot be set, and throws that Redis error", async () => {
+    const mid = "mid_full_db";
+    const full = Object.assign(new Error("OOM command not allowed when used memory > 'maxmemory'."), {
+      name: "ReplyError",
+    });
+    await state.db.webhookEvent.create({
+      data: {
+        id: "full",
+        object: "instagram",
+        createdAt: new Date(NOW.getTime() - HOUR),
+        payload: payloadOf(
+          entryOf(ACCOUNT.instagramId, { messaging: [fromPerson({ mid, text: "LINK, das ist privat" })] })
+        ) as Prisma.InputJsonValue,
+      },
+    });
+    await state.db.dmLog.create({
+      data: {
+        id: "log_full",
+        workspaceId: ACCOUNT.workspaceId,
+        automationId: "campaign_a",
+        instagramAccountId: ACCOUNT.id,
+        commenterId: PERSON,
+        commentText: "LINK, das ist privat",
+        commentId: `dm:${mid}`,
+        status: "SENT",
+      },
+    });
+    const events = await state.db.operationalEvent.count();
+    const redis = state.redis;
+    state.redis = Object.assign(new FakeRedis(), { set: () => Promise.reject(full) });
+    try {
+      await expect(removeUnsentCopies({ account: ACCOUNT, senderId: PERSON, mid, now: NOW })).rejects.toBe(full);
+    } finally {
+      state.redis = redis;
+    }
+
+    expect(await storedPayload("full")).toEqual(
+      payloadOf(entryOf(ACCOUNT.instagramId, { messaging: [{ ...fromPerson({}), message: { mid, redacted: true } }] }))
+    );
+    expect(await state.db.dmLog.findUniqueOrThrow({ where: { id: "log_full" } })).toMatchObject({
+      commentText: "",
+      textRemovedAt: NOW,
+    });
+    // The event comes with the redelivery that sets the marker.
+    expect(await state.db.operationalEvent.count()).toBe(events);
   });
 });

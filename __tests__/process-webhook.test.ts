@@ -884,16 +884,82 @@ describe("an unsent DM", () => {
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
-  it("answers a DM no deletion names as before, after one MGET", async () => {
+  it("answers a DM no deletion names as before, after one MGET before its insert and one after", async () => {
     await processInstagramWebhook({ payload: original, provider: "META" });
 
-    expect(redis().commands).toEqual([`MGET ${unsentMarkerKey(MID)}`]);
+    expect(redis().commands).toEqual([`MGET ${unsentMarkerKey(MID)}`, `MGET ${unsentMarkerKey(MID)}`]);
     expect(storedPayload()).toEqual(original);
+    expect(mockPrisma.webhookEvent.updateMany).not.toHaveBeenCalled();
     expect(queueAdd).toHaveBeenCalledWith(
       "process-message",
       expect.objectContaining({ messageId: MID, messageText: original.entry[0].messaging![0].message!.text }),
       { jobId: ids.base }
     );
+  });
+
+  // S9-C3 (R5K3, R5L2): the original and its deletion at the same moment, on
+  // two instances. The deletion runs whole between the original's check and
+  // its insert: it sets its marker and finds no stored row yet.
+  it("removes the content of an original whose deletion ran between its check and its insert, and queues nothing for it", async () => {
+    mockPrisma.webhookEvent.create.mockImplementationOnce(async () => {
+      await processInstagramWebhook({ payload: deletion, provider: "META" });
+      return { id: "webhook_event_original" };
+    });
+
+    await processInstagramWebhook({ payload: original, provider: "META" });
+
+    // The deletion's one search found nothing: the row did not exist yet.
+    expect(mockPrisma.webhookEvent.findMany).toHaveBeenCalledTimes(1);
+    expect(redis().commands).toEqual([
+      `MGET ${unsentMarkerKey(MID)}`,
+      `SET ${unsentMarkerKey(MID)} 1 PX ${7 * DAY} NX`,
+      `MGET ${unsentMarkerKey(MID)}`,
+    ]);
+    expect(storedPayload(0)).toEqual(original);
+    // The look after the insert: written only while the row is as stored.
+    expect(mockPrisma.webhookEvent.updateMany).toHaveBeenCalledTimes(1);
+    const [write] = mockPrisma.webhookEvent.updateMany.mock.calls[0];
+    expect(write.where).toEqual({ id: "webhook_event_original", payload: { equals: original } });
+    expect(write.data.payload.entry[0].messaging[0].message).toEqual({ mid: MID, redacted: true });
+    expect(JSON.stringify(write.data)).not.toContain("geheim");
+    // Neither the answer nor the sender's record.
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(mockPrisma.webhookEvent.update).toHaveBeenLastCalledWith({
+      where: { id: "webhook_event_original" },
+      data: expect.objectContaining({ status: "PROCESSED" }),
+    });
+  });
+
+  it("queues nothing for such an original even when its row cannot be written, and never fails the webhook", async () => {
+    mockPrisma.webhookEvent.create.mockImplementationOnce(async () => {
+      await processInstagramWebhook({ payload: deletion, provider: "META" });
+      return { id: "webhook_event_original" };
+    });
+    mockPrisma.webhookEvent.updateMany.mockRejectedValueOnce(new Error("Can't reach database server"));
+
+    await expect(processInstagramWebhook({ payload: original, provider: "META" })).resolves.toBeUndefined();
+
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("geheim");
+  });
+
+  it("goes on as stored when Redis fails at the look after the insert", async () => {
+    let mgets = 0;
+    state.redis = Object.assign(new FakeRedis(), {
+      mget: async (...keys: string[]) => {
+        mgets += 1;
+        if (mgets > 1) throw new Error("Connection is closed.");
+        return keys.map(() => null);
+      },
+    });
+
+    await processInstagramWebhook({ payload: original, provider: "META" });
+
+    expect(mgets).toBe(2);
+    expect(mockPrisma.webhookEvent.updateMany).not.toHaveBeenCalled();
+    expect(queueAdd).toHaveBeenCalledWith("process-message", expect.objectContaining({ messageId: MID }), {
+      jobId: ids.base,
+    });
   });
 
   it("costs no Redis command for a payload without a message that holds content", async () => {
@@ -1000,6 +1066,46 @@ describe("an unsent DM", () => {
         set: () => Promise.reject(new Error("Connection is closed.")),
       });
       expect((await webhookRoute(signed(deletion))).status).toBe(500);
+    });
+
+    // S9-C4 (R5L1): Redis Free is 30 MB with noeviction; full, it answers
+    // every write with an OOM error reply for a while.
+    it("fails it too while Redis refuses its writes, after the database steps ran; once Redis has room the redelivery does the rest", async () => {
+      const full = () =>
+        Object.assign(new Error("OOM command not allowed when used memory > 'maxmemory'."), {
+          name: "ReplyError",
+        });
+      state.redis = Object.assign(new FakeRedis(), { set: () => Promise.reject(full()) });
+      mockPrisma.contact.findUnique.mockResolvedValue({ id: "contact_1" });
+      mockPrisma.dmLog.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+      mockPrisma.webhookEvent.findMany.mockResolvedValueOnce([{ id: "webhook_event_original", payload: original }]);
+
+      expect((await webhookRoute(signed(deletion))).status).toBe(500);
+
+      // The database steps need no Redis: the texts are gone already.
+      expect(mockPrisma.dmLog.updateMany).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.webhookEvent.updateMany).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(mockPrisma.webhookEvent.updateMany.mock.calls[0][0].data)).not.toContain("geheim");
+      expect(queueGetJob).toHaveBeenCalled();
+      expect(mockPrisma.webhookEvent.update).toHaveBeenLastCalledWith({
+        where: { id: "webhook_event_1" },
+        data: expect.objectContaining({ status: "FAILED" }),
+      });
+      // No ERROR event, and the INFO event waits for the run that sets the marker.
+      expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+
+      state.redis = new FakeRedis();
+      expect((await webhookRoute(signed(deletion))).status).toBe(200);
+
+      expect(redis().commands).toContain(`SET ${unsentMarkerKey(MID)} 1 PX ${7 * DAY} NX`);
+      expect(unsentEvents()).toHaveLength(1);
+      expect(
+        mockPrisma.operationalEvent.create.mock.calls.filter(([args]) => args?.data?.level === "ERROR")
+      ).toEqual([]);
+      expect(mockPrisma.webhookEvent.update).toHaveBeenLastCalledWith({
+        where: { id: "webhook_event_1" },
+        data: expect.objectContaining({ status: "PROCESSED" }),
+      });
     });
 
     it("answers 200 and writes one ERROR event, class and code only, for an error that would come back", async () => {

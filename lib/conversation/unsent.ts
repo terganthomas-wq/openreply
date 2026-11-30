@@ -8,7 +8,10 @@
  *    worker answers no message that carries it (lib/queue/dm-worker.ts), and
  *    the webhook route stores an original that arrives after its deletion
  *    (a delivery Meta repeated, for example) without its content and queues
- *    no job for it (unsentMidsIn, redactMessageInPayload);
+ *    no job for it (unsentMidsIn, redactMessageInPayload). The route looks
+ *    again right after it stored a message with content (S9-C3): the marker
+ *    comes before the search of step 4, so an original and its deletion
+ *    handled at the same moment never leave the original's copy behind;
  * 2. removes the DM's jobs that could still answer it, in any state but
  *    active: message_<account>_<mid>, its copies for an account pause
  *    (…_pause_1 to …_pause_12) and a reply-word job (replyword_<account>_<mid>,
@@ -205,7 +208,7 @@ export function redactMessageInPayload<T>(payload: T, mids: ReadonlySet<string>)
 }
 
 /** The mids of the payload's messages that hold content (text, attachments, a story reply …). */
-function contentMids(payload: unknown): string[] {
+export function contentMids(payload: unknown): string[] {
   if (!isRecord(payload) || !Array.isArray(payload.entry)) return [];
   const mids = new Set<string>();
   for (const entry of payload.entry) {
@@ -410,7 +413,14 @@ async function scrubUnsentWebhookEvents({
   return { scrubbed, complete: false };
 }
 
-async function scrubWebhookEvent(
+/**
+ * One stored notification without the content of the messages `mids`,
+ * written only while the row is as it was read; a row another writer
+ * changed in between is read again (at most WEBHOOK_WRITE_ATTEMPTS times).
+ * True when this call removed something. Also used by the webhook route
+ * for the row it just stored (S9-C3).
+ */
+export async function scrubWebhookEvent(
   row: { id: string; payload: Prisma.JsonValue },
   mids: ReadonlySet<string>
 ): Promise<boolean> {
@@ -451,7 +461,10 @@ export interface UnsentCleanup {
  * Removes what the app stored of the message `mid` that `senderId` unsent on
  * the account (steps 1 to 5 above). Throws what the database or Redis
  * throws; the caller decides whether Meta should deliver the deletion again
- * (isTransientCleanupError).
+ * (isTransientCleanupError). When a Redis step fails (S9-C4, R5L1: a full
+ * Redis answers OOM), the database steps, which need no Redis, still run
+ * first; then that Redis error is thrown, before the event of step 5, which
+ * the run that sets the marker writes.
  */
 export async function removeUnsentCopies({
   account,
@@ -465,16 +478,28 @@ export async function removeUnsentCopies({
   mid: string;
   now?: Date;
 }): Promise<UnsentCleanup> {
-  const first = await markUnsent(mid);
+  let redisFailure: { error: unknown } | null = null;
+  let first = false;
+  try {
+    first = await markUnsent(mid);
+  } catch (error) {
+    redisFailure = { error };
+  }
   // The account's own message has no job and no DM log row.
   const fromPerson = Boolean(senderId) && senderId !== account.instagramId;
-  const jobs = fromPerson
-    ? await removeUnsentJobs(account.instagramId, mid)
-    : { removed: 0, activeScrubbed: false };
+  let jobs = { removed: 0, activeScrubbed: false };
+  if (fromPerson) {
+    try {
+      jobs = await removeUnsentJobs(account.instagramId, mid);
+    } catch (error) {
+      redisFailure ??= { error };
+    }
+  }
   const logs = fromPerson
     ? await scrubUnsentDmLogs({ scope: { instagramAccountId: account.id }, senderId, mid, now })
     : { textRemoved: 0, repliesStopped: 0 };
   const events = await scrubUnsentWebhookEvents({ instagramId: account.instagramId, mid, now });
+  if (redisFailure) throw redisFailure.error;
 
   const result: UnsentCleanup = {
     repeat: !first,
@@ -551,6 +576,10 @@ const TRANSIENT_CODES: ReadonlySet<string> = new Set([
 ]);
 // ioredis without a connection, and pg when the server ended it.
 const CONNECTION_MESSAGE = /^(Connection is closed|Stream isn't writeable|Connection terminated)/;
+// Redis error replies that pass (S9-C4, R5L1): full under noeviction, a
+// replica, loading or busy, a failover. ioredis reports them as a
+// ReplyError without a code; the reply's first word says which.
+const PASSING_REDIS_REPLY = /^(OOM|READONLY|LOADING|BUSY|TRYAGAIN|MASTERDOWN|CLUSTERDOWN|MISCONF)\b/;
 const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,59}$/;
 const SAFE_CODE = /^[A-Za-z0-9_]{1,40}$/;
 
@@ -566,9 +595,10 @@ function codeOf(error: unknown): string | null {
 
 /**
  * Whether a clean-up error passes by itself (the database or Redis was
- * briefly unreachable or slow): then the webhook fails and Meta delivers the
- * deletion again, and every step runs again. Any other error would fail the
- * same way on every delivery. Looks through `cause`.
+ * briefly unreachable or slow, or Redis refused for a while, for example
+ * full): then the webhook fails and Meta delivers the deletion again, and
+ * every step runs again. Any other error would fail the same way on every
+ * delivery. Looks through `cause`.
  */
 export function isTransientCleanupError(error: unknown): boolean {
   let current: unknown = error;
@@ -580,6 +610,9 @@ export function isTransientCleanupError(error: unknown): boolean {
       const { name, message, cause } = current as { name?: unknown; message?: unknown; cause?: unknown };
       if (name === "MaxRetriesPerRequestError") return true;
       if (typeof message === "string" && CONNECTION_MESSAGE.test(message)) return true;
+      if (name === "ReplyError" && typeof message === "string" && PASSING_REDIS_REPLY.test(message)) {
+        return true;
+      }
       current = cause;
     } else {
       return false;

@@ -6,11 +6,14 @@ import { ECHO_DELAY_MS, echoJobId, ownAppIds } from '@/lib/conversation/owner-re
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
 import { MANUAL_MATCHED_KEYWORD } from '@/lib/comments/manual';
 import {
+  contentMids,
   isTransientCleanupError,
+  markedUnsentMids,
   messageJobId,
   recordUnsentCleanupFailure,
   redactMessageInPayload,
   removeUnsentCopies,
+  scrubWebhookEvent,
   unsentMidsIn,
 } from '@/lib/conversation/unsent';
 import { endMessagingSilencesFor } from '@/lib/instagram/messaging-silence-state';
@@ -68,6 +71,36 @@ async function queueUnknownEchoes(payload: InstagramPayload): Promise<void> {
   }
 }
 
+/**
+ * B6, S9-C3 (R5K3, R5L2): the stored notification once more, right after its
+ * insert. A deletion handled at the same moment on another instance may have
+ * set its marker after the check before the insert and searched the stored
+ * notifications before this row existed. The deletion marks before it
+ * searches, and this look comes after the insert, so one of the two always
+ * finds the row. One MGET, only for a payload with message content left. A
+ * message marked by now loses its content in the row (written only while
+ * the row is as stored) and in the payload the route goes on with, so no
+ * job answers it or records its sender. Should Redis fail, it goes on as
+ * stored; should the write fail, the row keeps the content until the
+ * retention deletes it, and still nothing answers the message.
+ */
+async function redactUnsentAfterInsert<T>(webhookEventId: string, stored: T): Promise<T> {
+  const marked = await markedUnsentMids(contentMids(stored));
+  if (marked.size === 0) return stored;
+  const redacted = redactMessageInPayload(stored, marked);
+  if (!redacted) return stored;
+  try {
+    await scrubWebhookEvent(
+      { id: webhookEventId, payload: stored as unknown as Prisma.JsonValue },
+      marked
+    );
+  } catch {
+    // No detail: the error can quote what was written.
+    console.warn('[Webhook] A message unsent meanwhile keeps its stored copy until the retention (database error)');
+  }
+  return redacted;
+}
+
 export async function processInstagramWebhook({ payload: incoming, provider, workspaceId }: {
   payload: InstagramPayload; provider: InstagramProvider; workspaceId?: string;
 }) {
@@ -107,6 +140,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
   // stored without its content, and no job answers it or records its sender
   // (lib/conversation/unsent.ts). One MGET, only for payloads that hold a
   // message with content; should Redis fail, the payload is stored as it came.
+  // Once more right after the insert (S9-C3, redactUnsentAfterInsert).
   if (provider === 'META') {
     const unsent = await unsentMidsIn(payload);
     if (unsent.size > 0) payload = redactMessageInPayload(payload, unsent) ?? payload;
@@ -122,6 +156,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
       status: "PENDING",
     },
   });
+  if (provider === 'META') payload = await redactUnsentAfterInsert(webhookEvent.id, payload);
 
   // A2: one inbound messaging event ends the account's messaging silence at
   // once, now that it is stored. Never throws: should it fail, the worker's
@@ -375,10 +410,10 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
     // B6: someone unsent a DM. Its stored copies go now: the DM log text, the
     // stored notifications of the last 30 days and the jobs that could still
     // answer it (lib/conversation/unsent.ts); no Meta call. A database or
-    // Redis that is briefly away fails the webhook, so Meta delivers it again
-    // and every step runs again (each is idempotent). Any other error would
-    // fail on every delivery as well: it is written to Diagnostics, and the
-    // webhook goes on.
+    // Redis that is briefly away, or a Redis that refuses for a while (full,
+    // S9-C4), fails the webhook, so Meta delivers it again and every step
+    // runs again (each is idempotent). Any other error would fail on every
+    // delivery as well: it is written to Diagnostics, and the webhook goes on.
     if (provider === 'META') {
       for (const event of parseUnsentMessages(payload)) {
         const account = accountMap.get(event.instagramAccountId);

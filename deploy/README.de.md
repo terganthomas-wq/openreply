@@ -972,17 +972,24 @@ Tool erledigt es noch in derselben Anfrage, ohne Anfrage an Instagram
   die ursprüngliche Nachricht erst danach an, etwa weil Meta sie nach einem
   Fehler noch einmal schickt, speichert das Tool sie ohne Inhalt, beantwortet
   sie nicht und trägt sie nicht als DM des Kontakts ein. Ebenso, wenn
-  Nachricht und Rücknahme in derselben Meldung kommen.
+  Nachricht und Rücknahme in derselben Meldung kommen. Kommen beide im
+  selben Moment an, sieht das Tool direkt nach dem Speichern der Nachricht
+  noch einmal nach der Rücknahme. Ist sie da, entfernt es den Inhalt sofort
+  und beantwortet die Nachricht nicht.
 - In der *Diagnose* steht einmal „Unsent message: its stored text was
   removed“, mit Zahlen, ohne Text und ohne Instagram-ID. Schickt Meta die
   Meldung noch einmal, ändert sich nichts, und es kommt kein zweiter
   Eintrag.
-- Sind Datenbank oder Redis gerade nicht erreichbar, antwortet das Tool
+- Sind Datenbank oder Redis gerade nicht erreichbar, oder lehnt Redis
+  vorübergehend ab (etwa weil sein Speicher voll ist), antwortet das Tool
   Meta mit einem Fehler, und Meta schickt die Meldung später noch einmal.
-  Bei jedem anderen Fehler steht in der *Diagnose* „Unsent message clean-up
-  failed: …“ mit Fehlerart und Code; die Meldung gilt dann als erledigt, weil
-  sie bei jedem neuen Versuch genauso scheitern würde. Was bis dahin
-  gelöscht war, bleibt gelöscht.
+  Scheitert nur Redis, entfernt das Tool die Texte im DM-Protokoll und in
+  den gespeicherten Meldungen trotzdem gleich. Die Markierung, die Aufträge
+  und der Eintrag in der *Diagnose* folgen mit der Wiederholung. Bei jedem
+  anderen Fehler steht in der *Diagnose* „Unsent message clean-up failed: …“
+  mit Fehlerart und Code. Die Meldung gilt dann als erledigt, weil so ein
+  Fehler bei jedem neuen Versuch wiederkäme. Was bis dahin gelöscht war,
+  bleibt gelöscht.
 - Der Kontakt bleibt, ebenso die Zeit seiner letzten DM: Beides enthält
   keinen Nachrichtentext. Eine zurückgezogene DM ohne Text (ein Foto, das
   Herz) hat keinen Auftrag mit Inhalt; ein Button-Tipp enthält ohnehin

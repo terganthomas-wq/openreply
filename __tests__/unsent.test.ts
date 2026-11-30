@@ -8,11 +8,21 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ redis: null as unknown }));
+const { state, db, queue } = vi.hoisted(() => ({
+  state: { redis: null as unknown },
+  db: {
+    dmLog: { updateMany: vi.fn() },
+    webhookEvent: { findMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
+    contact: { findUnique: vi.fn() },
+    operationalEvent: { create: vi.fn() },
+  },
+  queue: { getJob: vi.fn(), remove: vi.fn() },
+}));
 
+vi.mock("@/lib/db/client", () => ({ prisma: db }));
 vi.mock("@/lib/queue/client", () => ({
   getRedisConnection: () => state.redis,
-  getDMQueue: () => ({}),
+  getDMQueue: () => queue,
 }));
 
 import {
@@ -22,6 +32,7 @@ import {
   markedUnsentMids,
   messageJobId,
   redactMessageInPayload,
+  removeUnsentCopies,
   unsentJobIds,
   unsentMarkerKey,
   unsentMidsIn,
@@ -67,7 +78,20 @@ const fromPerson = (message: Record<string, unknown>, sender = PERSON) => ({
 
 beforeEach(() => {
   state.redis = new FakeRedis();
+  db.dmLog.updateMany.mockReset().mockResolvedValue({ count: 0 });
+  db.webhookEvent.findMany.mockReset().mockResolvedValue([]);
+  db.webhookEvent.updateMany.mockReset().mockResolvedValue({ count: 1 });
+  db.webhookEvent.findUnique.mockReset().mockResolvedValue(null);
+  db.contact.findUnique.mockReset().mockResolvedValue(null);
+  db.operationalEvent.create.mockReset().mockResolvedValue({});
+  queue.getJob.mockReset().mockResolvedValue(undefined);
+  queue.remove.mockReset().mockResolvedValue(1);
 });
+
+/** An error reply of Redis as ioredis reports it: a ReplyError without a code. */
+function replyError(message: string): Error {
+  return Object.assign(new Error(message), { name: "ReplyError" });
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -337,6 +361,28 @@ describe("which clean-up errors make Meta deliver the deletion again", () => {
     expect(isTransientCleanupError(new Error("wrapped", { cause: withCode("ECONNRESET", "Error") }))).toBe(true);
   });
 
+  // S9-C4 (R5L1): Redis Free is 30 MB with noeviction, so a full Redis
+  // answers every write with OOM until a key expires.
+  it("a Redis error reply that passes: full, read-only, loading, busy, a failover", () => {
+    for (const reply of [
+      "OOM command not allowed when used memory > 'maxmemory'.",
+      "READONLY You can't write against a read only replica.",
+      "LOADING Redis is loading the dataset in memory",
+      "BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.",
+      "TRYAGAIN Multiple keys request during rehashing of slot",
+      "MASTERDOWN Link with MASTER is down and replica-serve-stale-data is set to 'no'.",
+      "CLUSTERDOWN The cluster is down",
+      "MISCONF Redis is configured to save RDB snapshots, but it's currently unable to persist to disk.",
+    ]) {
+      expect(isTransientCleanupError(replyError(reply)), reply).toBe(true);
+    }
+    expect(isTransientCleanupError(new Error("wrapped", { cause: replyError("OOM command not allowed") }))).toBe(true);
+    // Only as Redis's reply, and only as its first word.
+    expect(isTransientCleanupError(new Error("OOM command not allowed"))).toBe(false);
+    expect(isTransientCleanupError(replyError("ERR unknown command 'OOM'"))).toBe(false);
+    expect(isTransientCleanupError(replyError("OOMPH"))).toBe(false);
+  });
+
   it("not an error that would come back on every delivery", () => {
     expect(isTransientCleanupError(withCode("P2025"))).toBe(false);
     expect(isTransientCleanupError(withCode("P2002"))).toBe(false);
@@ -354,5 +400,59 @@ describe("which clean-up errors make Meta deliver the deletion again", () => {
     expect(errorClassAndCode(Object.assign(new Error("x"), { code: "not a code!" }))).toBe("Error");
     expect(errorClassAndCode("boom")).toBe("string");
     expect(errorClassAndCode(withCode("P1001"))).not.toContain("db.internal");
+  });
+});
+
+// S9-C4 (R5L1): the database steps need no Redis, so a failing Redis step no
+// longer skips them; its error is thrown afterwards, and the route answers
+// 500 for one that passes, so Meta delivers the deletion again.
+describe("a clean-up whose Redis steps fail", () => {
+  const account = { id: "account_row_1", instagramId: ACCOUNT, workspaceId: "workspace_1" };
+  const NOW = new Date("2026-11-27T12:00:00.000Z");
+  const stored = payloadOf([fromPerson({ mid: MID, text: "LINK, meine Nummer ist geheim" })]);
+
+  it("still removes the text from the DM log and the stored notifications, then throws the Redis error", async () => {
+    const full = replyError("OOM command not allowed when used memory > 'maxmemory'.");
+    state.redis = Object.assign(new FakeRedis(), { set: () => Promise.reject(full) });
+    db.dmLog.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 2 });
+    db.webhookEvent.findMany.mockResolvedValueOnce([{ id: "row_original", payload: stored }]);
+
+    await expect(removeUnsentCopies({ account, senderId: PERSON, mid: MID, now: NOW })).rejects.toBe(full);
+
+    // The job step ran too, and both database steps.
+    expect(queue.getJob).toHaveBeenCalledTimes(17);
+    expect(db.dmLog.updateMany).toHaveBeenCalledTimes(2);
+    expect(db.webhookEvent.updateMany).toHaveBeenCalledTimes(1);
+    const [write] = db.webhookEvent.updateMany.mock.calls[0];
+    expect(write.data.payload.entry[0].messaging[0].message).toEqual({ mid: MID, redacted: true });
+    // The event of step 5 waits for the run that sets the marker.
+    expect(db.operationalEvent.create).not.toHaveBeenCalled();
+    expect(isTransientCleanupError(full)).toBe(true);
+  });
+
+  it("does the same when only the job step fails, and throws the first Redis error", async () => {
+    const busy = replyError("BUSY Redis is busy running a script.");
+    queue.getJob.mockRejectedValue(busy);
+
+    await expect(removeUnsentCopies({ account, senderId: PERSON, mid: MID, now: NOW })).rejects.toBe(busy);
+
+    expect((state.redis as FakeRedis).commands).toContain(`SET ${unsentMarkerKey(MID)} 1 PX ${7 * 24 * 60 * 60_000} NX`);
+    expect(db.dmLog.updateMany).toHaveBeenCalledTimes(2);
+    expect(db.webhookEvent.findMany).toHaveBeenCalledTimes(1);
+
+    const full = replyError("OOM command not allowed when used memory > 'maxmemory'.");
+    state.redis = Object.assign(new FakeRedis(), { set: () => Promise.reject(full) });
+    await expect(removeUnsentCopies({ account, senderId: PERSON, mid: MID, now: NOW })).rejects.toBe(full);
+  });
+
+  it("throws the database's own error as before when a database step fails", async () => {
+    const unreachable = Object.assign(new Error("Can't reach database server"), { code: "P1001" });
+    state.redis = Object.assign(new FakeRedis(), {
+      set: () => Promise.reject(replyError("OOM command not allowed")),
+    });
+    db.dmLog.updateMany.mockRejectedValueOnce(unreachable);
+
+    await expect(removeUnsentCopies({ account, senderId: PERSON, mid: MID, now: NOW })).rejects.toBe(unreachable);
+    expect(db.webhookEvent.findMany).not.toHaveBeenCalled();
   });
 });
