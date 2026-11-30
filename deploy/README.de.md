@@ -1160,12 +1160,17 @@ prüfen, dann auf Pausieren stellen.
   schickt, kommt von Instagram als „Echo“ zurück, auch die des Tools. Das
   Tool merkt sich deshalb 6 Stunden lang die Kennung jeder Nachricht, die es
   selbst geschickt hat (Redis `own:mid:<Prüfwert>`, kein Text), und bei einem
-  Senden mit unklarem Ausgang 10 Minuten lang die Zeit
-  (`own:unsure:<konto>:<person>`). Ein Echo, das das Tool kennt, zählt nicht.
-  Jedes andere prüft der Worker 90 Sekunden später noch einmal. Kommt es
-  weniger als 10 Sekunden nach einer Nachricht der Person, gilt es als
-  automatische Antwort von Instagram selbst (Sofortantwort, FAQ) oder eines
-  anderen Tools, nicht als deine. Für Personen ohne Kontakt passiert nichts.
+  Senden mit unklarem Ausgang 10 Minuten lang die Zeit, zu der das Senden
+  begann (`own:unsure:<konto>:<person>`). Die Startzeit zählt, weil Meta die
+  Nachricht schon zugestellt haben kann, wenn der Fehler erst viel später
+  kommt. Ein Echo, das das Tool kennt, zählt nicht. Jedes andere prüft der
+  Worker 90 Sekunden später noch einmal. Kommt es zwischen 5 Sekunden vor
+  und 10 Sekunden nach einer Nachricht der Person, gilt es als automatische
+  Antwort von Instagram selbst (Sofortantwort, FAQ) oder eines anderen
+  Tools, nicht als deine. Die 5 Sekunden davor gibt es, weil das Tool die
+  Nachricht der Person erst mit der Zeit notiert, zu der sie bei ihm
+  ankommt. Das Echo einer schnellen Sofortantwort trägt dagegen Metas Zeit
+  und kann deshalb früher sein. Für Personen ohne Kontakt passiert nichts.
 - Pausieren heißt hier: Was das Tool von sich aus schickt (Angebot und seine
   Nachrichten, Erinnerung, Folgenachricht, Lese-Fallback), wartet bis zum
   Ende der Pause oder entfällt, wenn das 24-Stunden-Fenster vorher zugeht
@@ -1177,8 +1182,13 @@ prüfen, dann auf Pausieren stellen.
   protokolliert), „… paused until …“ oder „taken for an automatic answer“.
 - Antwortest du im *Postfach*, gilt das sofort, ohne auf das Echo zu warten,
   und die Zeile über dem Gespräch zeigt die Pause gleich.
-- Nicht erkannt werden: eine Antwort von dir in den 3 Minuten nach einer
-  Nachricht des Tools mit unklarem Ausgang, und alles bei Konten über Zernio.
+- Nicht erkannt werden: eine Antwort von dir in den 3 Minuten nach dem
+  Start einer Nachricht des Tools mit unklarem Ausgang, eine Antwort von
+  dir, auf die die Person innerhalb von etwa 5 Sekunden selbst schreibt, und
+  alles bei Konten über Zernio.
+- Kommt der Fehler einer Nachricht des Tools erst nach mehr als etwa 90
+  Sekunden, hat der Worker ihr Echo schon geprüft. Dann kann es als deine
+  Antwort zählen („würde pausieren“ in der *Diagnose*). Das ist selten.
 - Beim Ausrollen: Bis „Worker now at …“ übergeht der alte Worker die
   Echo-Aufträge, und was er selbst schickt, merkt er sich nicht. Echos seiner
   letzten Nachrichten können deshalb kurz nach dem Update als „würde

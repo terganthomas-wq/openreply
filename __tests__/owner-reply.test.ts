@@ -29,6 +29,7 @@ vi.mock("@/lib/meta/client", () => ({
 }));
 
 import {
+  AUTOMATIC_ANSWER_LEAD_MS,
   AUTOMATIC_ANSWER_WINDOW_MS,
   echoJobId,
   handleEcho,
@@ -205,8 +206,30 @@ describe("a reply by hand", () => {
     expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
     expect(events().map((event) => event.payload.kind)).toEqual(["owner-reply-automatic"]);
     expect(isAutomaticAnswer(new Date(ECHO_AT - AUTOMATIC_ANSWER_WINDOW_MS), ECHO_AT)).toBe(false);
-    expect(isAutomaticAnswer(new Date(ECHO_AT + 1_000), ECHO_AT)).toBe(false);
     expect(isAutomaticAnswer(null, ECHO_AT)).toBe(false);
+  });
+
+  // S9-C2 (R6K3): the echo carries Meta's time, the person's message the
+  // time the webhook route queued it, which comes a little later.
+  it("is taken for an automatic answer up to 5 seconds before the person's message as recorded", async () => {
+    contact({ lastInteractionAt: new Date(ECHO_AT + 1_200) });
+
+    expect(await handleEcho(echo(), { now: NOW })).toBe("automatic");
+
+    expect(mockPrisma.contact.updateMany).not.toHaveBeenCalled();
+    expect(events().map((event) => event.payload.kind)).toEqual(["owner-reply-automatic"]);
+    expect(isAutomaticAnswer(new Date(ECHO_AT + 1_000), ECHO_AT)).toBe(true);
+    expect(isAutomaticAnswer(new Date(ECHO_AT + AUTOMATIC_ANSWER_LEAD_MS), ECHO_AT)).toBe(true);
+    expect(isAutomaticAnswer(new Date(ECHO_AT + AUTOMATIC_ANSWER_LEAD_MS + 1), ECHO_AT)).toBe(false);
+  });
+
+  it("is still a reply by hand 20 seconds before the person's next message", async () => {
+    contact({ lastInteractionAt: new Date(ECHO_AT + 20_000) });
+
+    expect(await handleEcho(echo(), { now: NOW })).toBe("paused");
+
+    expect(mockPrisma.contact.updateMany).toHaveBeenCalledTimes(1);
+    expect(events().map((event) => event.payload.kind)).toEqual(["owner-reply-pause"]);
   });
 
   it("ends for someone without a contact: nothing is created or logged (plan S7 amendment F)", async () => {

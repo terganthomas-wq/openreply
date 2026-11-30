@@ -74,9 +74,13 @@ async function sendZernioMessage({
  * the app's own sends (lib/instagram/own-sends.ts), so its echo is never
  * taken for a reply by hand: Meta's message id once it answered, or, when
  * the outcome is unknown (no confirmed refusal, so it may have gone out),
- * the time of the send to `recipientId`. A private reply names its commenter
- * only when the caller passes them. Best effort: the register never fails or
- * changes the send's own outcome.
+ * the time the send to `recipientId` started. A private reply names its
+ * commenter only when the caller passes them. Best effort: the register
+ * never fails or changes the send's own outcome.
+ *
+ * The start, not the moment the error arrives (S9-C1, R6K2/R6L2): Meta may
+ * create the message and answer with an error much later (a send has no
+ * client timeout), while the echo carries the time Meta created it.
  */
 async function sentByUs<T extends { message_id?: string }>(
   send: () => Promise<T>,
@@ -86,11 +90,12 @@ async function sentByUs<T extends { message_id?: string }>(
   }: { instagramAccountId: string; recipientId?: string | null }
 ): Promise<T> {
   let result: T;
+  const startedAt = Date.now();
   try {
     result = await send();
   } catch (error) {
     if (recipientId && !isConfirmedSendRejection(error)) {
-      await markUnsureSend(instagramAccountId, recipientId);
+      await markUnsureSend(instagramAccountId, recipientId, startedAt);
     }
     throw error;
   }

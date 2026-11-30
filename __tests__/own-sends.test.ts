@@ -148,6 +148,27 @@ describe("after a send whose outcome is unknown", () => {
     expect(await unsureSendNear("ig_1", "person_2", NOW)).toBe(false);
   });
 
+  // S9-C1 (R6K2, R6L2): Meta may create the message and answer with an
+  // error much later; the echo carries the time Meta created it.
+  it.each([
+    ["30 seconds after the send started", 30_000],
+    ["20 seconds after the echo's time", 21_000],
+  ])("notes the time the send started, also when its error surfaces %s", async (_case, lag) => {
+    const echoAt = NOW + 1_000;
+    meta.sendDirectMessage.mockImplementation(async () => {
+      vi.setSystemTime(NOW + lag);
+      throw new Error("socket hang up");
+    });
+
+    await expect(
+      sendDirectMessage({ context: META, instagramAccountId: "ig_1", userId: "person_1", message: "Hi" })
+    ).rejects.toThrow("socket hang up");
+
+    const marker = redis.sortedSets.get(unsureSendKey("ig_1", "person_1"));
+    expect([...(marker?.members.values() ?? [])]).toEqual([NOW]);
+    expect(await unsureSendNear("ig_1", "person_1", echoAt)).toBe(true);
+  });
+
   it("names the commenter of a private reply only when the caller passes them", async () => {
     meta.sendPrivateReplyWithButton.mockRejectedValue(new Error("timeout"));
 

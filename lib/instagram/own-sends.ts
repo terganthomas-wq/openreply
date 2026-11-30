@@ -10,8 +10,9 @@
  * - after Meta answered with the message's id: `own:mid:<digest of the id>`
  *   for 6 hours (an id only, never a text);
  * - after a send whose outcome is unknown (no confirmed refusal, so it may
- *   have gone out): the time in `own:unsure:<account>:<person>` for 10
- *   minutes, so an echo close to it is not counted either.
+ *   have gone out): the time the send started in
+ *   `own:unsure:<account>:<person>` for 10 minutes, so an echo close to it
+ *   is not counted either.
  *
  * Every write is best effort with a short timeout and never fails or holds up
  * a send. Without REDIS_URL (nothing is queued then either) nothing is
@@ -75,11 +76,15 @@ export async function registerOwnSend(messageId: string | null | undefined): Pro
   );
 }
 
-/** Note a send to `recipientId` whose outcome is unknown: it may have gone out. */
+/**
+ * Note a send to `recipientId` whose outcome is unknown: it may have gone
+ * out. `startedAt` is when the send started (S9-C1), which may be long
+ * before its error arrived.
+ */
 export async function markUnsureSend(
   instagramId: string,
   recipientId: string,
-  now: number = Date.now()
+  startedAt: number = Date.now()
 ): Promise<void> {
   if (!recipientId || !registerAvailable()) return;
   const key = unsureSendKey(instagramId, recipientId);
@@ -87,8 +92,8 @@ export async function markUnsureSend(
     () =>
       getRedisConnection()
         .pipeline()
-        .zadd(key, now, `${now}:${randomUUID().slice(0, 8)}`)
-        .zremrangebyscore(key, "-inf", now - UNSURE_SEND_TTL_MS)
+        .zadd(key, startedAt, `${startedAt}:${randomUUID().slice(0, 8)}`)
+        .zremrangebyscore(key, "-inf", startedAt - UNSURE_SEND_TTL_MS)
         .pexpire(key, UNSURE_SEND_TTL_MS)
         .exec(),
     "a send with an unknown outcome"
@@ -123,9 +128,9 @@ export async function isOwnSend(messageId: string): Promise<boolean> {
 }
 
 /**
- * Whether a send with an unknown outcome went from the account to the person
- * between 3 minutes before `echoAt` and 5 seconds after it: the echo may be
- * that send's. Throws on a Redis error.
+ * Whether a send with an unknown outcome from the account to the person
+ * started between 3 minutes before `echoAt` and 5 seconds after it: the echo
+ * may be that send's. Throws on a Redis error.
  */
 export async function unsureSendNear(
   instagramId: string,

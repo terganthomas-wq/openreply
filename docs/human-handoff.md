@@ -254,11 +254,14 @@ reply by hand is an echo the app did not send:
 1. `lib/instagram/send-messages.ts` registers each send through the
    account's own Meta app (`lib/instagram/own-sends.ts`): after Meta's answer
    `own:mid:<digest of message_id>` for 6 hours; after a send whose outcome
-   is unknown (no confirmed refusal) the time in
-   `own:unsure:<account>:<person>` for 10 minutes. The private-reply senders
-   take an optional `recipientId` (the commenter) for this marker; the
-   worker passes it at all five call sites. Best effort, at most 2 seconds,
-   never failing a send; about 200 bytes per sent message for 6 hours.
+   is unknown (no confirmed refusal) the time the send started in
+   `own:unsure:<account>:<person>` for 10 minutes (the start, not when the
+   error arrived: Meta may create the message and answer with an error much
+   later, and the echo carries the time Meta created it). The private-reply
+   senders take an optional `recipientId` (the commenter) for this marker;
+   the worker passes it at all five call sites. Best effort, at most 2
+   seconds, never failing a send; about 200 bytes per sent message for 6
+   hours.
 2. The webhook route (`lib/queue/process-webhook.ts`), Redis only and before
    anything else, reads echoes in `messaging` and `standby`
    (`parseEchoEvents`). One whose `message.app_id` is this app's
@@ -271,13 +274,16 @@ reply by hand is an echo the app did not send:
    fail the webhook.
 3. The worker (`handleEcho`): registered by now (the 90 seconds cover a
    register write that came after its echo), or an unknown-outcome send to
-   the same person between 3 minutes before and 5 seconds after the echo:
-   nothing. Not a Meta account, unknown, or mode off: nothing. The contact is
-   read, never created (plan amendment F): an echo to someone without one
-   ends there, with no row and no event. An echo within 10 seconds after the
-   person's own last tap or DM is taken for an automatic answer of Instagram
-   (instant reply, FAQ) or another tool: INFO `owner-reply-automatic`,
-   nothing paused. Otherwise, mode pause: a pause `OWNER_REPLIED` until the
+   the same person that started between 3 minutes before and 5 seconds
+   after the echo: nothing. Not a Meta account, unknown, or mode off:
+   nothing. The contact is read, never created (plan amendment F): an echo
+   to someone without one ends there, with no row and no event. An echo from
+   5 seconds before to 10 seconds after the person's own last tap or DM is
+   taken for an automatic answer of Instagram (instant reply, FAQ) or another
+   tool: INFO `owner-reply-automatic`, nothing paused. The 5 seconds before:
+   the echo carries Meta's time, while the person's DM or tap carries the
+   time the webhook route queued it, which a fast automatic answer can
+   precede. Otherwise, mode pause: a pause `OWNER_REPLIED` until the
    echo's time plus the hours (a running pause is only extended, a hand-off
    stays a hand-off), INFO `owner-reply-pause`; mode observe: INFO
    `owner-reply-observed` ("would pause"). A Redis error fails the job, so
@@ -288,11 +294,15 @@ reply by hand is an echo the app did not send:
    answers the person's state as `automation`; its echo is registered like
    any send of the app.
 
-Not detected, by design: a reply by hand within 3 minutes after a send of
-the app's whose outcome was unknown, and anything on Zernio accounts (no Meta
-webhooks). Until the worker update, an older worker ignores `process-echo`
-jobs and registers nothing, so echoes of its last sends may show up as
-"would pause" right after the update; in observe mode that changes nothing.
+Not detected, by design: a reply by hand within 3 minutes after the start of
+a send of the app's whose outcome was unknown, a reply by hand that the
+person answers within about 5 seconds, and anything on Zernio accounts (no
+Meta webhooks). Counted as a reply by hand although the app sent it: a send
+whose error arrives only after its echo's job ran (about 90 seconds after
+the echo); there is no marker for a send still in flight. Until the worker
+update, an older worker ignores `process-echo` jobs and registers nothing,
+so echoes of its last sends may show up as "would pause" right after the
+update; in observe mode that changes nothing.
 
 ## Settings
 

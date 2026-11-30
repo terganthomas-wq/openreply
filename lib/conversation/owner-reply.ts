@@ -9,14 +9,16 @@
  *    app's id, and queues any other as a process-echo job, 90 seconds late:
  *    a send whose register write came after its echo is known by then.
  * 2. The job looks again: registered by now, or a send with an unknown
- *    outcome to the same person between 3 minutes before and 5 seconds after
- *    the echo: not counted.
+ *    outcome to the same person that started between 3 minutes before and
+ *    5 seconds after the echo: not counted.
  * 3. The account, a Meta account of a workspace whose setting is not "off",
  *    and the person's contact, read only (plan S7 amendment F): an echo to
  *    someone without a contact ends there, with no row and no event.
- * 4. An echo within 10 seconds after the person's own last tap or DM is
- *    taken for an automatic answer of Instagram itself (instant reply, FAQ)
- *    or of another tool: an INFO event, nothing paused.
+ * 4. An echo from 5 seconds before to 10 seconds after the person's own
+ *    last tap or DM is taken for an automatic answer of Instagram itself
+ *    (instant reply, FAQ) or of another tool: an INFO event, nothing paused.
+ *    The 5 seconds before (S9-C2, R6K3): the echo carries Meta's time, the
+ *    person's message the time the app queued it, a little later.
  * 5. Otherwise it is a reply by hand. In mode "pause" the person is paused
  *    with OWNER_REPLIED until the echo's time plus the workspace's hours
  *    (built in: 6); a running pause is only ever extended and a hand-off
@@ -44,6 +46,13 @@ import {
 
 /** An echo this soon after the person's own message is no reply by hand. */
 export const AUTOMATIC_ANSWER_WINDOW_MS = 10_000;
+/**
+ * Nor is one this much before it: the person's message carries the time the
+ * webhook route queued it, which comes after Meta's time on the echo of a
+ * fast automatic answer. Not more: a person who answers a reply by hand this
+ * fast would hide it.
+ */
+export const AUTOMATIC_ANSWER_LEAD_MS = 5_000;
 /** The route queues an unknown echo this late (process-echo). */
 export const ECHO_DELAY_MS = 90_000;
 
@@ -66,16 +75,17 @@ export type OwnerReplyOutcome =
   | "off"
   /** Nobody the app knows: no contact, nothing recorded. */
   | "no-contact"
-  /** Within 10 seconds of the person's own message: an automatic answer. */
+  /** Close to the person's own message (5 s before to 10 s after): an automatic answer. */
   | "automatic"
   /** Logged only: the workspace has not switched pausing on. */
   | "observed"
   | "paused";
 
 /**
- * Whether an echo came this soon after the person's own last tap or DM that
- * it is an automatic answer (Instagram's instant reply, a FAQ, another tool),
- * not a person typing.
+ * Whether an echo came this close to the person's own last tap or DM (from
+ * 5 seconds before to 10 seconds after, as the app recorded it) that it is
+ * an automatic answer (Instagram's instant reply, a FAQ, another tool), not
+ * a person typing.
  */
 export function isAutomaticAnswer(
   lastInteractionAt: Date | null | undefined,
@@ -83,7 +93,7 @@ export function isAutomaticAnswer(
 ): boolean {
   if (!lastInteractionAt) return false;
   const after = echoAt - lastInteractionAt.getTime();
-  return after >= 0 && after < AUTOMATIC_ANSWER_WINDOW_MS;
+  return -AUTOMATIC_ANSWER_LEAD_MS <= after && after < AUTOMATIC_ANSWER_WINDOW_MS;
 }
 
 /**
