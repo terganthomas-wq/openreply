@@ -25,8 +25,9 @@
  *
  * Diagnostics gets an event only when the Page changes: INFO when one is
  * found where there was none (also the first read after the update), WARNING
- * when a found Page is no longer shared or can no longer be read. A failed
- * read writes only a console line. Never a token or a response body.
+ * when a found Page is no longer shared or can no longer be read, also when
+ * a read failed in between (hadFacebookPage). A failed read writes only a
+ * console line. Never a token or a response body.
  */
 
 import type { Prisma } from "@/app/generated/prisma/client";
@@ -104,6 +105,22 @@ export interface FacebookPageCheckSummary {
 
 const english = createI18n("en");
 
+/**
+ * Whether a stored account had a Facebook Page before this read: found or
+ * granted, or a failed read since (S9-C6, R4K1/R4L2), which keeps the Page's
+ * id. Without that, a Page lost right after a failed read wrote no WARNING.
+ * The daily read and the connect callback decide their WARNING by it.
+ */
+export function hadFacebookPage(
+  account: { facebookPageStatus?: string | null; facebookPageId?: string | null } | null | undefined
+): boolean {
+  if (!account) return false;
+  return (
+    hasFacebookPage(account.facebookPageStatus) ||
+    (account.facebookPageStatus === "failed" && Boolean(account.facebookPageId))
+  );
+}
+
 /** The event for a change between two reads, or null when nothing changed that counts. */
 function changeEvent(
   account: DueAccount,
@@ -113,7 +130,7 @@ function changeEvent(
   if (hasFacebookPage(outcome.status) && !hasFacebookPage(before)) {
     return { level: "INFO", page: outcome.page?.name ?? null };
   }
-  if (hasFacebookPage(before) && (outcome.status === "none" || outcome.status === "denied")) {
+  if (hadFacebookPage(account) && (outcome.status === "none" || outcome.status === "denied")) {
     return { level: "WARNING", page: account.facebookPageName };
   }
   return null;

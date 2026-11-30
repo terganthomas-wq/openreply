@@ -91,6 +91,15 @@ reconnect"), and below it the Page line. Zernio accounts keep "Connected via
 Zernio". The stats route returns what the rows need: `connectedAt`,
 `metaLogin`, the Page columns and `_count` of campaigns and contacts.
 
+The expiry comes from debug_token at the connect. When that call fails, a
+reconnect leaves `tokenExpiresAt` as it was, so Settings keeps the last known
+date, and Diagnostics gets one WARNING (kind `access-expiry-unknown`): "Access
+expiry could not be read for @<account>; Settings keeps the last known date".
+A first connect in that case stores none, and its row says "Access does not
+expire" although the expiry is only unknown; a neutral wording is left for
+later. A token that really never expires (`expires_at` 0) stores null as
+before.
+
 ## When connecting fails
 
 Nothing raw reaches the URL or the page: no Meta text, no environment
@@ -200,11 +209,12 @@ Pages).
 
 Each connected account gets an event (source `SYSTEM`, kind `facebook-page`,
 `via: "connect"`): INFO, or WARNING when the account had a Page (`found` or
-`granted`) and the reconnect left it out (`none` or `denied`). The payload
-also holds `scopes`, the permission names debug_token listed for the token
-(`getUnifiedTokenInfo`, the same single call that reads the expiry); they stay
-on the server, and Diagnostics shows only the account, the status and the
-Page.
+`granted`, or `failed` with the Page's id still stored, since a failed read
+keeps it; `hadFacebookPage`) and the reconnect left it out (`none` or
+`denied`). The payload also holds `scopes`, the permission names debug_token
+listed for the token (`getUnifiedTokenInfo`, the same single call that reads
+the expiry); they stay on the server, and Diagnostics shows only the account,
+the status and the Page.
 
 ### The daily read
 
@@ -236,8 +246,10 @@ the database, so a restart adds no read.
 Events (source `WORKER`, `via: "check"`) only on a change: INFO when a Page
 shows up where there was none (null, `none`, `denied` or `failed` before;
 the first read after the update shows once), WARNING when a found or granted
-Page becomes `none` or `denied`. `failed` writes no event, only a console
-line. The console never shows a token or a response body:
+Page becomes `none` or `denied`, also when a failed read came in between
+(the Page's id stays through it). Accepted side effect: found, none, failed,
+none warns twice. `failed` writes no event, only a console line. The console
+never shows a token or a response body:
 `[Facebook Page check] @<account>: found (<Page>)`.
 
 ### Settings

@@ -123,7 +123,13 @@ Unter jedem Konto steht in klaren Worten, wie es steht: „Verbunden seit …“
 „Zugang läuft nicht ab“ (oder „Zugang gültig bis …“) · „Empfang von
 Instagram aktiv“ (oder „… noch nicht eingerichtet: neu verbinden“), darunter
 die Zeile zur Facebook-Seite. Ist die Verbindung unterbrochen oder kommen
-keine Button-Tipps an, steht dort wie bisher der rote Hinweis.
+keine Button-Tipps an, steht dort wie bisher der rote Hinweis. Kann Meta
+beim Neu-Verbinden nicht sagen, wann der Zugang abläuft, bleibt das zuletzt
+bekannte Datum stehen, und in der *Diagnose* steht die Warnung „Access
+expiry could not be read for @…; Settings keeps the last known date“. Bei
+einem ganz neuen Konto steht dann „Zugang läuft nicht ab“, obwohl der
+Ablauf nur unbekannt ist. Bei einem Zugang, der wirklich nicht abläuft,
+ändert sich nichts.
 
 Klappt das Verbinden nicht, steht oben ein klarer Satz statt Metas Text, mit
 „Noch mal versuchen“ (öffnet wieder die Liste):
@@ -221,7 +227,10 @@ die das Konto hatte (der Fehler vom 25.11.2026). Vom täglichen Lesen stehen
 dort nur Änderungen: eine Seite taucht auf (zum Beispiel beim ersten Lesen
 nach dem Update), oder eine gefundene Seite ist nicht mehr freigegeben oder
 nicht mehr lesbar (Warnung). Ein fehlgeschlagenes Lesen steht nur im
-Worker-Log.
+Worker-Log. Die Warnung kommt auch, wenn das Lesen davor einmal
+fehlgeschlagen ist, beim täglichen Lesen wie beim Neu-Verbinden. Folgt
+danach noch einmal ein Fehlschlag und wieder „nicht freigegeben“, kommt
+sie ein zweites Mal.
 
 Für die App-Prüfung braucht jedes beantragte Recht einen erfolgreichen Aufruf
 in den 30 Tagen vor dem Einreichen. Das tägliche Lesen soll dieser Aufruf für

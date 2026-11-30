@@ -274,6 +274,72 @@ describe("the daily read of the Facebook Pages", () => {
     ]);
   });
 
+  // S9-C6 (R4K1, R4L2): a failed read keeps the Page's id, so a loss right
+  // after it still counts as losing the Page.
+  describe("after a failed read in between", () => {
+    function found() {
+      state.db.account().facebookPageId = "page_1";
+      state.db.account().facebookPageName = "Studio Page";
+      state.db.account().facebookPageStatus = "found";
+      state.db.account().facebookPageReadAt = new Date(NOW - DAY - HOUR);
+    }
+    async function nextDay() {
+      now += DAY + HOUR;
+      await sweep();
+    }
+
+    it("warns once when the Page is no longer shared, and names it", async () => {
+      found();
+      pagesAnswer = () =>
+        Response.json(
+          { error: { message: "Server error", type: "OAuthException", code: 2, fbtrace_id: "trace" } },
+          { status: 500 }
+        );
+      await sweep();
+      expect(state.db.account()).toMatchObject({ facebookPageStatus: "failed", facebookPageId: "page_1" });
+      expect(pageEvents()).toEqual([]);
+
+      pagesAnswer = () => Response.json({ data: [] });
+      await nextDay();
+
+      expect(state.db.account()).toMatchObject({ facebookPageStatus: "none", facebookPageName: "Studio Page" });
+      expect(pageEvents()).toEqual([
+        expect.objectContaining({
+          level: "WARNING",
+          payload: { kind: "facebook-page", via: "check", account: "studio", status: "none", page: "Studio Page" },
+        }),
+      ]);
+    });
+
+    it("warns when the Pages can no longer be read after a network error", async () => {
+      found();
+      pagesAnswer = () => {
+        throw new TypeError("fetch failed");
+      };
+      await sweep();
+      expect(state.db.account().facebookPageStatus).toBe("failed");
+
+      pagesAnswer = graphError(10);
+      await nextDay();
+
+      expect(state.db.account().facebookPageStatus).toBe("denied");
+      expect(pageEvents()).toEqual([
+        expect.objectContaining({ level: "WARNING", payload: expect.objectContaining({ status: "denied" }) }),
+      ]);
+    });
+
+    it("writes no WARNING for an account whose failed reads never found a Page", async () => {
+      state.db.account().facebookPageStatus = "failed";
+      state.db.account().facebookPageReadAt = new Date(NOW - DAY - HOUR);
+      pagesAnswer = () => Response.json({ data: [] });
+
+      await sweep();
+
+      expect(state.db.account().facebookPageStatus).toBe("none");
+      expect(pageEvents()).toEqual([]);
+    });
+  });
+
   it("writes INFO when a Page shows up where there was none, and nothing between two states without a Page", async () => {
     state.db.account().facebookPageStatus = "none";
     state.db.account().facebookPageReadAt = new Date(NOW - DAY - HOUR);

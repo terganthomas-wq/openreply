@@ -14,10 +14,9 @@ import {
   facebookPageConnectData,
   facebookPageEventText,
   facebookPageFor,
-  hasFacebookPage,
   type PageOutcome,
 } from "@/lib/instagram/facebook-page";
-import { facebookPageFailure } from "@/lib/instagram/facebook-page-check";
+import { facebookPageFailure, hadFacebookPage } from "@/lib/instagram/facebook-page-check";
 import { createI18n } from "@/lib/i18n";
 import {
   getAssignedInstagramAccounts,
@@ -114,6 +113,9 @@ export async function GET(request: NextRequest) {
 
     let accessToken: string;
     let tokenExpiresAt: Date | null;
+    // S9-C5 (R4K2): false when debug_token could not tell the expiry; null
+    // would read as "never expires" in Settings.
+    let expiryKnown = true;
     let accountIds: (string | undefined)[];
     // B4: the Facebook Pages this login granted, read once for all its
     // accounts (Unified login only), or why they could not be read.
@@ -123,7 +125,8 @@ export async function GET(request: NextRequest) {
     if (unifiedLogin) {
       // The code already yields the final token. Its lifetime comes from the
       // login configuration, so read it rather than assume one; failing to
-      // read it only costs the expiry date shown in Settings.
+      // read it only costs the expiry date shown in Settings, and a
+      // reconnect keeps the last known one (S9-C5).
       accessToken = codeToken;
       const tokenInfo = await getUnifiedTokenInfo(
         accessToken,
@@ -133,6 +136,7 @@ export async function GET(request: NextRequest) {
         console.warn("[Instagram Callback] Token expiry unknown:", infoError);
         return null;
       });
+      expiryKnown = tokenInfo !== null;
       tokenExpiresAt = tokenInfo?.expiresAt ?? null;
       scopes = tokenInfo?.scopes ?? null;
       // One Unified login can grant several Instagram accounts; connect each.
@@ -208,7 +212,9 @@ export async function GET(request: NextRequest) {
         username: userInfo.username,
         name: userInfo.name,
         accessToken: encryptedToken,
-        tokenExpiresAt,
+        // S9-C5: an expiry debug_token could not read is not written, so a
+        // reconnect keeps the last known one; a new row starts without one.
+        ...(expiryKnown ? { tokenExpiresAt } : {}),
         webhookSubscribed,
         // Reconnecting an Instagram Login account through Unified login (or
         // back) moves it to the new token's host.
@@ -237,6 +243,20 @@ export async function GET(request: NextRequest) {
             );
           }
         );
+        if (!expiryKnown) {
+          // S9-C5: Settings keeps showing the last known expiry.
+          await prisma.operationalEvent
+            .create({
+              data: {
+                source: "SYSTEM",
+                level: "WARNING",
+                workspaceId: state.workspaceId,
+                message: `Access expiry could not be read for @${userInfo.username}; Settings keeps the last known date`,
+                payload: { kind: "access-expiry-unknown", account: userInfo.username },
+              },
+            })
+            .catch(() => {});
+        }
         connectedIds.push(existing.id);
       } else {
         const created = await prisma.instagramAccount.create({ data: { ...data, workspaceId: state.workspaceId, instagramId, provider: 'META' } });
@@ -245,8 +265,9 @@ export async function GET(request: NextRequest) {
 
       if (pageOutcome) {
         // B4: what the connect found, in Diagnostics. A WARNING when a
-        // reconnect left out a Page the account had (25.11.2026). The
-        // permission names stay in the payload, on the server.
+        // reconnect left out a Page the account had (25.11.2026), also when
+        // its last read failed (S9-C6). The permission names stay in the
+        // payload, on the server.
         const values = {
           via: "connect" as const,
           account: userInfo.username,
@@ -258,7 +279,7 @@ export async function GET(request: NextRequest) {
             data: {
               source: "SYSTEM",
               level:
-                hasFacebookPage(existing?.facebookPageStatus) &&
+                hadFacebookPage(existing) &&
                 (pageOutcome.status === "none" || pageOutcome.status === "denied")
                   ? "WARNING"
                   : "INFO",

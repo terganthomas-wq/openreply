@@ -247,6 +247,74 @@ describe("Instagram OAuth callback", () => {
     });
   });
 
+  // S9-C5 (R4K2): null reads as "Access does not expire" in Settings.
+  describe("an access expiry that debug_token cannot read", () => {
+    const KNOWN = new Date("2027-01-01T00:00:00.000Z");
+    function expiryWarnings() {
+      return mockPrisma.operationalEvent.create.mock.calls
+        .map(([args]) => args.data)
+        .filter((data) => data.payload?.kind === "access-expiry-unknown");
+    }
+
+    it("is not written at a reconnect, so the last known date stays, and one WARNING says so", async () => {
+      unifiedLogin({ expiresAt: 1_798_761_600 });
+      answer("/debug_token", graphError(2, 500));
+      mockPrisma.instagramAccount.findUnique.mockResolvedValue({ id: "row", tokenExpiresAt: KNOWN });
+      mockPrisma.instagramAccount.updateMany.mockResolvedValue({ count: 1 });
+
+      const response = await callback();
+
+      expect(landing(response)).toEqual(connected("row"));
+      const [{ data }] = mockPrisma.instagramAccount.updateMany.mock.calls[0];
+      expect(data).not.toHaveProperty("tokenExpiresAt");
+      expect(data).toMatchObject({ accessToken: "enc:suat", metaLogin: "UNIFIED" });
+      expect(expiryWarnings()).toEqual([
+        {
+          source: "SYSTEM",
+          level: "WARNING",
+          workspaceId: "workspace",
+          message: "Access expiry could not be read for @one; Settings keeps the last known date",
+          payload: { kind: "access-expiry-unknown", account: "one" },
+        },
+      ]);
+    });
+
+    it("still creates a new row without an expiry", async () => {
+      unifiedLogin();
+      answer("/debug_token", graphError(2, 500));
+
+      await callback();
+
+      // The column's default: null.
+      expect(createdData("ig1")).not.toHaveProperty("tokenExpiresAt");
+      expect(expiryWarnings()).toEqual([]);
+    });
+
+    it("still writes null for a token that never expires, with the data as before and no WARNING", async () => {
+      unifiedLogin();
+      mockPrisma.instagramAccount.findUnique.mockResolvedValue({ id: "row", tokenExpiresAt: KNOWN });
+      mockPrisma.instagramAccount.updateMany.mockResolvedValue({ count: 1 });
+
+      await callback();
+
+      const [{ data }] = mockPrisma.instagramAccount.updateMany.mock.calls[0];
+      expect(Object.keys(data)).toEqual([
+        "username",
+        "name",
+        "accessToken",
+        "tokenExpiresAt",
+        "webhookSubscribed",
+        "metaLogin",
+        "facebookPageId",
+        "facebookPageName",
+        "facebookPageStatus",
+        "facebookPageReadAt",
+      ]);
+      expect(data.tokenExpiresAt).toBeNull();
+      expect(expiryWarnings()).toEqual([]);
+    });
+  });
+
   // A1: the reconnect ends a lost-connection incident at once.
   describe("an account whose connection was lost", () => {
     const lostAt = new Date("2026-11-25T16:45:00.000Z");
@@ -597,6 +665,41 @@ describe("the Facebook Page at a connect", () => {
         payload: expect.objectContaining({ status: "none", page: null }),
       }),
     ]);
+  });
+
+  // S9-C6 (R4K1, R4L2): a failed read keeps the Page's id.
+  it("warns when a reconnect leaves out the Page of an account whose last read failed", async () => {
+    unifiedLogin();
+    answer("/me/accounts", { data: [] });
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+      id: "row",
+      facebookPageId: "page_1",
+      facebookPageName: "Studio Page",
+      facebookPageStatus: "failed",
+    });
+    mockPrisma.instagramAccount.updateMany.mockResolvedValue({ count: 1 });
+
+    await callback();
+
+    expect(pageEvents()).toEqual([
+      expect.objectContaining({ level: "WARNING", payload: expect.objectContaining({ status: "none" }) }),
+    ]);
+  });
+
+  it("stays INFO for a reconnect of a failed account that never had a Page", async () => {
+    unifiedLogin();
+    answer("/me/accounts", { data: [] });
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+      id: "row",
+      facebookPageId: null,
+      facebookPageName: null,
+      facebookPageStatus: "failed",
+    });
+    mockPrisma.instagramAccount.updateMany.mockResolvedValue({ count: 1 });
+
+    await callback();
+
+    expect(pageEvents()).toEqual([expect.objectContaining({ level: "INFO" })]);
   });
 
   it("does not warn for a reconnect that keeps the Page", async () => {
