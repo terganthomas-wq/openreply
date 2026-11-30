@@ -115,8 +115,12 @@ route does it in the same request and asks Instagram nothing
   stored; should the write fail, nothing answers the message and the row
   keeps its content until the [retention](retention.md) deletes it.
 - Diagnostics shows one INFO event, "Unsent message: its stored text was
-  removed", with counts only: no text, no Instagram id. A deletion Meta
-  delivers again changes nothing and writes no second event.
+  removed": the sentence only, no text, no Instagram id. Its counts (DM log
+  entries, replies stopped, stored notifications and whether the search
+  read them all, jobs) stay in the event's stored payload; Diagnostics does
+  not show them, and an operator who needs them reads them read-only from
+  the database. A deletion Meta delivers again changes nothing and writes
+  no second event.
 - A database or Redis that is briefly unreachable fails the webhook (500), so
   Meta delivers it again; every step can run twice. So does a Redis error
   reply that passes: OOM (Redis Free is full under `noeviction`), READONLY,
@@ -135,7 +139,14 @@ route does it in the same request and asks Instagram nothing
   A copy of the list stored in the browser shows it at most until that read
   ([Instagram reads](instagram-reads.md)): after an unsend, press **Refresh**.
 - While a release rolls out, the worker learns about the unsend only after
-  its update: an answer it sends in exactly those seconds can still go out.
+  its update: an answer it sends in exactly those seconds can still go out,
+  and the DM log entry it writes then keeps the text; nothing removes it
+  later.
+- Only unsends that reached the app after this clean-up was rolled out (on
+  29 November 2026) are cleaned. Deletions that arrived before (stored from
+  26 November 2026 on) or while it was rolled out were not cleaned
+  afterwards; a read-only count that day found none in the 30 days before.
+  Their stored notifications go with the 30-day retention anyway.
 
 ## Deleting a contact (data deletion requests)
 

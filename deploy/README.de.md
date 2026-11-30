@@ -987,7 +987,10 @@ Tool erledigt es noch in derselben Anfrage, ohne Anfrage an Instagram
   noch einmal nach der Rücknahme. Ist sie da, entfernt es den Inhalt sofort
   und beantwortet die Nachricht nicht.
 - In der *Diagnose* steht einmal „Unsent message: its stored text was
-  removed“, mit Zahlen, ohne Text und ohne Instagram-ID. Schickt Meta die
+  removed“, ohne Text und ohne Instagram-ID. Die Zahlen dazu (Einträge im
+  DM-Protokoll, gespeicherte Meldungen, Aufträge) stehen nur im
+  gespeicherten Eintrag in der Datenbank. Die *Diagnose* zeigt sie nicht.
+  Wer sie braucht, liest sie dort nur lesend nach. Schickt Meta die
   Meldung noch einmal, ändert sich nichts, und es kommt kein zweiter
   Eintrag.
 - Sind Datenbank oder Redis gerade nicht erreichbar, oder lehnt Redis
@@ -1012,7 +1015,13 @@ Tool erledigt es noch in derselben Anfrage, ohne Anfrage an Instagram
   deshalb im Postfach *Aktualisieren* drücken.
 - Beim Ausrollen: Bis „Worker now at …“ kennt der laufende Worker die
   Rücknahme nicht. Eine Antwort, die er genau in diesen Sekunden schickt,
-  kann dann noch rausgehen.
+  kann dann noch rausgehen. Ihr Eintrag im *DM-Protokoll* behält dann den
+  Text, und nichts entfernt ihn später.
+- Bereinigt wird nur, was nach dem Ausrollen dieser Funktion am 29.11.2026
+  zurückgezogen wurde. Rücknahmen davor (gespeichert seit dem 26.11.2026)
+  und während des Ausrollens hat das Tool nicht nachträglich bereinigt. Am
+  29.11.2026 gab es keine in den 30 Tagen davor. Gespeicherte Meldungen von
+  damals löscht das Tool ohnehin nach 30 Tagen (siehe *Löschfristen*).
 - Testen: Vom Testkonto eine DM ohne Stichwort schicken, eine Minute warten
   und sie zurückziehen. In der *Diagnose* erscheint das Ereignis.
 
@@ -1081,8 +1090,9 @@ DM-Protokoll steht nichts dazu.
   keine Bestätigung, und in der *Diagnose* steht „Start word not applied:
   …“. Stopp und Mensch gelten auch bei der Wiederholung.
 
-**Pausiert heißt verschoben, abgemeldet heißt Schluss.** Jede automatische
-Nachricht prüft den Zustand direkt vor dem Senden:
+**Pausiert heißt verschoben, abgemeldet heißt Schluss, bis die Person START
+schreibt.** Jede automatische Nachricht prüft den Zustand direkt vor dem
+Senden:
 
 | Nachricht | abgemeldet | pausiert, weil du von Hand geantwortet hast | pausiert nach „Mensch“ oder von dir |
 | --- | --- | --- | --- |
@@ -1102,6 +1112,15 @@ Nachricht prüft den Zustand direkt vor dem Senden:
   Versuch; im DM-Protokoll steht nichts. Der Sweep alle 30 Minuten
   überspringt diese Personen. Ist die Pause vorbei, beantwortet der nächste
   Sweep einen Kommentar, solange er jünger als 72 Stunden ist.
+- Das gilt auch nach einer Abmeldung: Schreibt die Person START, überspringt
+  der Sweep sie nicht mehr. Ein Kommentar aus der Zeit der Abmeldung kann
+  dann doch noch beantwortet werden (DM und öffentliche Antwort), solange
+  er jünger als 72 Stunden ist. Das bleibt so: Die Person hat sich wieder
+  angemeldet, und die DM antwortet auf ihren eigenen Kommentar.
+- Bei Kampagnen für alle Beiträge liest der Sweep nur die neuesten Beiträge
+  (`COMMENT_POLL_MEDIA_LIMIT`, ohne Eintrag 10). Kam ein Kommentar während
+  einer Pause unter einem älteren Beitrag, bekommt er deshalb auch nach der
+  Pause keine DM. Das ist bekannt und für später vorgemerkt.
 - Auf der Seite *Kommentare* steht bei so einer Person der Grund mit „Kontakt
   öffnen“, und „DM senden“ ist aus. Wurde ein Kommentar kurz vorher von Hand
   geschickt, steht er auf „Fehlgeschlagen“ mit dem Grund.
@@ -1137,6 +1156,10 @@ E-Mail-Einstellungen klappt alles andere trotzdem.
   Nachrichten möchte) und „Als abgemeldet markieren“ (wenn jemand in eigenen
   Worten keine Nachrichten mehr möchte, etwa „Hör bitte auf“). Nichts fragt
   vorher nach; alles lässt sich rückgängig machen.
+- „Automatik fortsetzen“ beendet nur die Pause. Der Tag „Mensch gewünscht“
+  bleibt stehen: Er zeigt, dass und wann die Person nach einem Menschen
+  gefragt hat. Der Filter „Pausiert“ richtet sich nach der Pause, nicht nach
+  dem Tag.
 - *Postfach:* ein Abzeichen in der Liste, über dem offenen Gespräch der
   Zustand mit „Automatik fortsetzen“ und „Als abgemeldet markieren“.
 - *Diagnose:* jede Änderung und jeder übergangene Kommentar als Eintrag, mit

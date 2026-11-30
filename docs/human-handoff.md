@@ -141,10 +141,19 @@ automation paused for this person"; a read fallback ends silently.
   30-minute sweep skips the authors who are stopped or paused by a hand-off
   or the owner (one query per account and sweep, plus the account's opt-out
   records), so the comment causes no job every 30 minutes; once the pause
-  ends, the next sweep answers it while it is within its 72 hours. A comment
-  sent by hand from the Comments page gets its campaign's row FAILED with
-  "Not sent: automated messages to this person are paused" (or "… the person
-  opted out …"), without an attempt, so the page says why.
+  ends, the next sweep answers it while it is within its 72 hours. The same
+  holds after an opt-out, by design: a kept-back comment leaves no row, so
+  once the person writes the start word they leave the sweep's skipped
+  authors, and the next sweep answers a keyword comment from the time of the
+  opt-out (DM and public reply) while it is within its 72 hours. The person
+  opted in again, and the DM answers their own comment. For a campaign on
+  every post the sweep reads only the newest posts
+  (`COMMENT_POLL_MEDIA_LIMIT`, 10 when unset), so a comment kept back under
+  an older post is never answered after the pause; a record of kept-back
+  comments with their post, requeued when the pause ends, is left for later.
+  A comment sent by hand from the Comments page gets its campaign's row
+  FAILED with "Not sent: automated messages to this person are paused" (or
+  "… the person opted out …"), without an attempt, so the page says why.
 - A tap's link that waited for an account pause (`reveal:` row PENDING) is
   logged FAILED with the same reason. A kept-back tap is still recorded with
   its time: it opened the window.
@@ -233,7 +242,9 @@ and admins; 403 for members, 404 for another workspace's contact) takes
 
 A new pause never shortens one that runs: it ends at the later of both, and
 its reason is the stricter one (a hand-off stays a hand-off). "Resume
-automation" ends any pause.
+automation" ends any pause, and only the pause: the hand-off tag stays, as
+the record that and when the person asked for a person, and the "Paused"
+filter follows the pause, not the tag.
 
 ## A reply by hand
 

@@ -5,7 +5,7 @@
  * advertising. The brand guard keeps "OpenReply", "ManyChat", "Self-hosted",
  * Zernio and the GitHub-star request out of the catalogs and of the pages
  * that show the product, apart from the documented leftovers of unreachable
- * upstream UI.
+ * upstream UI; the setup docs say that this fork hides Zernio (S9-C9).
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -292,6 +292,28 @@ describe("the brand guard", () => {
     }
     expect(LINK_TEXT_FALLBACK).not.toMatch(/[A-Za-z]/);
     expect(read("lib/queue/dm-worker.ts")).not.toMatch(/Here's your link|Almost there/);
+  });
+});
+
+// S9-C9 (R2K1): Settings hides the Zernio card in this fork, so the docs
+// that send operators there say so.
+describe("the fork notes on Zernio", () => {
+  const NOTE = "**Fork note:** this fork connects Instagram only through its own Meta app.";
+  const section = (doc: string, heading: string) =>
+    doc.split(`\n## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
+
+  it("open docs/zernio.md", () => {
+    const doc = read("docs/zernio.md");
+    expect(doc.split("\n").slice(0, 3).join("\n")).toContain(NOTE);
+    expect(doc).toContain("The Zernio card in Settings is hidden");
+  });
+
+  it("stand in docs/setup.md at the choice of the connection, the credentials and the Zernio section", () => {
+    const doc = read("docs/setup.md");
+    expect(section(doc, "Choose your Instagram connection first")).toContain(NOTE);
+    expect(section(doc, "Environment variables")).toContain("where this fork hides the Zernio card");
+    expect(section(doc, "Connect through Zernio")).toContain(NOTE);
+    expect(doc).not.toMatch(/recommended for simpler connection setup/i);
   });
 });
 

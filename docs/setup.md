@@ -6,9 +6,11 @@ If you use a coding assistant, start with [Set it up with an AI assistant](#set-
 
 ## Choose your Instagram connection first
 
+> **Fork note:** this fork connects Instagram only through its own Meta app. The Zernio card in Settings is hidden, so the Zernio path below cannot be set up here; the provider code and its routes stay until a later clean-up removes them.
+
 | Connection | What you configure | Costs |
 | --- | --- | --- |
-| **[Zernio](zernio.md), recommended for simpler connection setup** | A Zernio API key in Settings, a profile, and an Instagram account. OpenReply registers the webhook. No own Meta app or Meta secrets required. | Optional paid provider, plus your hosting. Zernio sponsors OpenReply. |
+| **[Zernio](zernio.md)** (upstream only, see the fork note) | A Zernio API key in Settings, a profile, and an Instagram account. OpenReply registers the webhook. No own Meta app or Meta secrets required. | Optional paid provider, plus your hosting. Zernio sponsors OpenReply. |
 | **[Your own Meta app](#the-meta-app)** | Your Meta app, Instagram Login or Unified login, app secrets, webhook, and App Review where required. | Your hosting and any other services you use. No Zernio subscription. |
 
 Both use the official Instagram API and remain subject to Instagram’s policies, account requirements, permissions, rate limits, and messaging windows. Both need PostgreSQL, Redis, email delivery, and a running worker. Existing connections are not migrated automatically.
@@ -93,7 +95,7 @@ Optional custom domain: if you want `openreply.yoursite.com` instead of the Verc
 
 ## Environment variables
 
-Copy `.env.example` to `.env` for local work, or set these in Vercel and Railway for hosting. Zernio credentials are saved in Settings, not environment variables. The Meta variables in the second table are only for direct Meta connections.
+Copy `.env.example` to `.env` for local work, or set these in Vercel and Railway for hosting. Zernio credentials are not environment variables: upstream saves them in Settings, where this fork hides the Zernio card (see the [fork note](#choose-your-instagram-connection-first)). The Meta variables in the second table are only for direct Meta connections.
 
 | Variable | What it is |
 | --- | --- |
@@ -149,6 +151,8 @@ Optional, for Meta's request limits (see [docs/delivery-retries.md](delivery-ret
 | `META_BLOCK_PAUSE_MINUTES` | `60` | The same after a temporary block (code 368), 1 to 240. |
 
 ## Connect through Zernio
+
+> **Fork note:** this fork connects Instagram only through its own Meta app. Its Settings hide the Zernio card, so this section describes the upstream project; continue at [The Meta app](#the-meta-app).
 
 After deployment, sign in as a workspace owner or admin and follow [docs/zernio.md](zernio.md). Save an unrestricted read/write API key with Inbox access, select your existing Zernio profile, then import an Instagram account or connect a new one through Zernio. OpenReply creates its webhook automatically.
 

@@ -1,5 +1,7 @@
 # Connect Instagram with Zernio
 
+> **Fork note:** this fork connects Instagram only through its own Meta app. The Zernio card in Settings is hidden, so the steps under "Connect from Settings" cannot be followed here; the provider code and its routes stay until a later clean-up removes them. Use [your own Meta app](setup.md#the-meta-app). The rest of this page describes the upstream project.
+
 Zernio is an **optional paid connection provider and sponsor of OpenReply**. It manages the Instagram connection, platform credentials, API calls, and incoming events so you do not need to create and review your own Meta app. OpenReply stays self-hosted and continues to run campaigns, keyword matching, follow gates, queues, retries, logs, link tracking, and the inbox.
 
 [Explore Zernio](https://zernio.com/?utm_source=openreply&utm_medium=sponsorship&utm_campaign=openreply-integration&utm_content=provider-guide) · [Check pricing](https://zernio.com/pricing?utm_source=openreply&utm_medium=sponsorship&utm_campaign=openreply-integration&utm_content=provider-guide-pricing) · [Use your own Meta app instead](setup.md#the-meta-app)
