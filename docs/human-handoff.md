@@ -340,9 +340,11 @@ card says so while the running worker's heartbeat lacks
 `lib/conversation/stop-word-backfill.ts`). Stop words sent before B5 was
 live, or before the worker update, were not honoured. The backfill applies
 them once from the stored Meta notifications (`WebhookEvent`) of the last 30
-days, read in batches of 200 by `createdAt` and id: the DMs with text in
-`messaging` and `standby`, each message once, without echoes, unsent (B6
-redacted), deleted or unsupported messages and the account's own. Only
+days (older ones no longer exist: the retention deletes them after 30 days,
+[retention](retention.md)), read in batches of 200 by `createdAt` and id:
+the DMs with text in `messaging` and `standby`, each message once, without
+echoes, unsent (B6 redacted), deleted or unsupported messages and the
+account's own. Only
 whole stop and start words of the workspace's lists count
 (`matchControlWord`), per account and person in time order: a start lifts
 an earlier stop, a stop keeps the earliest time since the last start; a

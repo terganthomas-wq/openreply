@@ -966,9 +966,7 @@ Tool erledigt es noch in derselben Anfrage, ohne Anfrage an Instagram
   antwortete. Es bleiben die Kennung der Nachricht und Metas Merkmale, damit
   *Nachrichten kommen nicht an* sie weiter mitzählt; Button-Tipps und
   Lesebestätigungen in derselben Meldung bleiben, wie sie sind. Ältere
-  Meldungen behalten den Inhalt, bis das Löschen roher Meldungen nach
-  höchstens 30 Tagen (Teil E) läuft. Das muss vor dem Einreichen bei Meta
-  laufen.
+  Meldungen löscht das Tool nach 30 Tagen ganz (siehe *Löschfristen*).
 - 7 Tage lang merkt sich das Tool die Rücknahme in Redis
   (`own:unsent:<Prüfwert>`, nur ein Prüfwert der Kennung, kein Text). Kommt
   die ursprüngliche Nachricht erst danach an, etwa weil Meta sie nach einem
@@ -1193,8 +1191,10 @@ nicht. Das Skript `scripts/backfill-stop-words.ts` holt das einmal nach: Es
 liest die gespeicherten Meta-Benachrichtigungen der letzten 30 Tage (DMs in
 `messaging` und `standby`, nur ganze Stopp- und Start-Wörter nach den Listen
 des Workspace, pro Person in zeitlicher Reihenfolge; ein späteres „START“
-hebt ein früheres „Stopp“ auf). Bei wem das letzte solche Wort ein Stopp
-ist, der wird abgemeldet wie bei einem Stopp-Wort: Zeitpunkt der Nachricht,
+hebt ein früheres „Stopp“ auf). Ältere Benachrichtigungen gibt es nicht
+mehr: Das Tool löscht sie nach 30 Tagen (siehe *Löschfristen*). Bei wem das
+letzte solche Wort ein Stopp ist, der wird abgemeldet wie bei einem
+Stopp-Wort: Zeitpunkt der Nachricht,
 Tag „Abgemeldet“, Abmelde-Eintrag; ohne Kontakt nur der Eintrag. Sonst
 nichts: keine Bestätigung, keine E-Mail, kein Eintrag in der *Diagnose*,
 keine Anfrage bei Meta. Es hebt nie eine Abmeldung auf, und wen du nach
@@ -1360,6 +1360,73 @@ Warnung. Die mitgelieferten Texte nennen das Originalprojekt als Kontakt.
 Deshalb gehören `LEGAL_PRIVACY_URL` und `LEGAL_TERMS_URL` immer dazu. Trag
 alle Werte auch in `meine-zugangsdaten.env` ein, dann behält ein späterer Lauf
 von `make-env.mjs` sie in `vercel.env`.
+
+## Löschfristen
+
+Das Tool löscht von selbst, was es nicht mehr braucht
+(`lib/ops/retention.ts`, Englisch in `docs/retention.md`):
+
+| Was | Wo | Gelöscht nach |
+| --- | --- | --- |
+| Gespeicherte Meldungen von Meta, mit Kommentaren, DMs und Namen | Datenbank (`WebhookEvent`) | 30 Tagen, egal ob erledigt, offen oder fehlgeschlagen |
+| Erledigte Aufträge der Warteschlange, mit Kommentar- und DM-Texten und Namen | Redis | 7 Tagen |
+| Fehlgeschlagene Aufträge | Redis | einem Tag |
+| Ereignisprotokoll der Warteschlange (`bull:dm-processing:events`), mit Kennungen der Aufträge | Redis | es behält etwa die letzten 1000 Einträge |
+
+- Der Worker löscht höchstens einmal pro Stunde, als letzten Schritt seiner
+  Runde. Die Runde weckt die Datenbank sowieso, das Löschen kostet also
+  kein zusätzliches Aufwecken. Eine Meldung lebt damit höchstens 30 Tage und
+  etwa 90 Minuten.
+- Ein Lauf löscht höchstens 10 000 Meldungen (20 Pakete zu 500) in
+  höchstens 20 Sekunden und höchstens je 1000 Aufträge. Den Rest erledigt
+  der nächste Lauf.
+- Hat ein Lauf etwas gelöscht, steht im Log des Workers (`pm2 logs`) eine
+  Zeile wie „[DM Worker] Retention: 12 stored notifications older than 30
+  days, 300 finished jobs deleted (complete)“. Bei „(more next run)“ kommt
+  der Rest mit dem nächsten Lauf.
+- Scheitert ein Lauf, steht höchstens einmal am Tag „Retention failed: …“ in
+  der *Diagnose*, nur mit Fehlerart und Code. Der nächste Lauf versucht es
+  wieder.
+- Wartende, geplante und laufende Aufträge bleiben. Ein Angebot, das 22
+  Stunden später rausgeht, bleibt also stehen.
+- Eine Meldung mit falscher Signatur steht in der *Diagnose* als „Webhook
+  signature verification failed“, mit ihrer Länge und ob eine Signatur dabei
+  war. Einen Textauszug der Meldung speichert das Tool nicht mehr. Ältere
+  Einträge behalten ihren Auszug.
+
+**Was sich dadurch ändert.**
+- Doppelte DMs bleiben ausgeschlossen. Nach Metas Angaben schickt Meta eine
+  Meldung nach einem Fehler höchstens etwa 36 Stunden lang noch einmal, und
+  7 Tage liegen weit darüber. Die DM zu einem Kommentar und die Antworten
+  auf einen Button-Tipp oder eine DM haben außerdem einen eigenen Eintrag in
+  der Datenbank, der ein zweites Senden verhindert.
+- Die *Diagnose* zeigt fehlgeschlagene Meldungen nur aus den letzten 30
+  Tagen.
+- Kampagnen, die an einen einzelnen Beitrag gebunden sind: Die
+  Kommentar-Suche findet Kommentare unter einer bezahlten Anzeige dieses
+  Beitrags nur, wenn in den letzten 30 Tagen (vorher 90) einer davon per
+  Webhook angekommen ist.
+- Lese-Fallback und Folgenachricht plant das Tool pro Person und Kampagne
+  nur einmal, solange ihr erledigter Auftrag noch da ist: jetzt 7 Tage lang,
+  vorher bis zu 1000 Aufträge lang (bei einem vollen Reel oft nur Stunden).
+  Danach kann eine neue Lesebestätigung den Lese-Fallback noch einmal planen
+  und ein neuer Tipp die Folgenachricht. Der Lese-Fallback geht dann nur
+  raus, wenn der Link noch nicht kam und das 24-Stunden-Fenster offen ist,
+  die Folgenachricht nur im offenen Fenster.
+
+**Was bleibt.** Das DM-Protokoll, die Kontakte, die Abmelde-Einträge, die
+Einträge der *Diagnose*, die Einträge gegen doppeltes Senden, die
+Warnliste des Workers in Redis (25 Einträge), kurze Merker in Redis (eigene
+Nachrichten 6 Stunden, unklare 10 Minuten, zurückgezogene 7 Tage) und das
+Log des Workers auf dem Server (7 Dateien zu 10 MB). Nach „Kontakt löschen“
+bleiben erledigte Aufträge mit dieser Person noch bis zu 7 Tage in Redis,
+fehlgeschlagene bis zu einem Tag.
+
+**Ausrollen und Zurückrollen.** Bis „Worker now at …“ löscht nichts. Die
+erste Runde beginnt etwa 10 Sekunden nach dem Update, das Löschen ist ihr
+letzter Schritt. Dieser erste Lauf löscht gleich die erledigten Aufträge,
+die älter als 7 Tage sind, und die Meldungen, die älter als 30 Tage sind.
+Gelöscht ist gelöscht: Ein Zurückrollen stoppt nur das weitere Löschen.
 
 ## Zugangsdaten
 

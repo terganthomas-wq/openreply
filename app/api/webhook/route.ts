@@ -30,7 +30,9 @@ export async function POST(request: NextRequest) {
   if (!verifyWebhookSignature(rawBody, signature)) {
     // Record the attempt so a signature mismatch is visible rather than a
     // silent 401. This is the common symptom of FACEBOOK_APP_SECRET being
-    // set to the wrong app's secret for the webhook's signing key.
+    // set to the wrong app's secret for the webhook's signing key. Nothing
+    // of the body is kept (S9-B3): a real delivery that fails the check
+    // holds a follower's comment or DM, and this event never expires.
     await prisma.operationalEvent
       .create({
         data: {
@@ -40,7 +42,6 @@ export async function POST(request: NextRequest) {
           payload: {
             hadSignatureHeader: Boolean(signature),
             bodyLength: rawBody.length,
-            bodyPreview: rawBody.slice(0, 200),
           },
         },
       })

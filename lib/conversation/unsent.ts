@@ -22,8 +22,9 @@
  *    (WebhookEvent) of the last 30 days, found through the createdAt index.
  *    Its mid and flags stay, so the messaging silence check (A2) still counts
  *    the item; button taps and read receipts in the same payload stay as
- *    they are. An older notification keeps it until the retention of raw
- *    notifications (part E) deletes it;
+ *    they are. An older notification is deleted whole by the retention
+ *    (lib/ops/retention.ts: after 30 days, within about 90 minutes;
+ *    RAW_EVENT_RETENTION_MS is never longer than UNSENT_LOOKBACK_MS);
  * 5. writes one INFO event for Diagnostics, with counts only: no text, no
  *    IGSID, no mid.
  *

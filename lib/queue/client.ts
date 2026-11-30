@@ -328,7 +328,10 @@ export function getDMQueue(): Queue<DmQueueJob> {
     dmQueue = new Queue<DmQueueJob>("dm-processing", {
       connection: getRedisConnection(),
       defaultJobOptions: {
-        removeOnComplete: { count: 1000 }, // Keep last 1000 completed jobs
+        // Keep last 1000 completed jobs. The worker's retention also deletes
+        // those that finished more than 7 days ago, and failed ones after a
+        // day (lib/ops/retention.ts, E3).
+        removeOnComplete: { count: 1000 },
         // Clear failed jobs shortly after they exhaust retries. Job ids are
         // deterministic (comment_<acct>_<id>), so a retained failed job would
         // block the polling reconciler from ever retrying that comment. Clearing

@@ -725,7 +725,8 @@ model WebhookEvent {
   @@index([workspaceId])
   @@index([status])
   // The messaging silence check (A2) reads an account's newest messaging
-  // events of the last days with every sweep; the rows are never deleted.
+  // events of the last days with every sweep; the retention deletes rows
+  // older than 30 days through it (lib/ops/retention.ts).
   @@index([createdAt])
 }
 

@@ -6,6 +6,7 @@ import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
 import { checkInstagramConnections } from "@/lib/instagram/connection-check";
 import { checkMessagingSilences } from "@/lib/instagram/messaging-silence-check";
 import { recheckFacebookPages } from "@/lib/instagram/facebook-page-check";
+import { retentionSummary, runRetentionIfDue } from "@/lib/ops/retention";
 import {
   resumeConnectionCatchUps,
   stopConnectionCatchUps,
@@ -137,6 +138,25 @@ async function poll() {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("[DM Worker] Facebook Page check failed:", message);
+  }
+
+  // E3 (S9-B1/B2): stored Meta notifications older than 30 days, completed
+  // jobs older than 7 days, failed ones older than a day and the queue's
+  // event log beyond about 1000 entries go, at most once an hour
+  // (lib/ops/retention.ts). Last, on its own: the poll has woken the
+  // database anyway, and a failure here never touches the steps above.
+  try {
+    const retention = await runRetentionIfDue();
+    if (retention) {
+      const summary = retentionSummary(retention);
+      if (summary) console.log(`[DM Worker] ${summary}`);
+      for (const failure of retention.failures) {
+        console.error(`[DM Worker] Retention failed (${failure.step}):`, failure.error);
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("[DM Worker] Retention failed:", message);
   }
 }
 

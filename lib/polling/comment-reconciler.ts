@@ -60,6 +60,7 @@ import {
 import { prisma } from "@/lib/db/client";
 import { hashRecipientId } from "@/lib/tracking/server";
 import { SWEEP_LIMIT_EVENT } from "@/lib/ops/event-details";
+import { RAW_EVENT_RETENTION_MS } from "@/lib/ops/retention";
 import { checkAccountPause, formatPauseTime } from "@/lib/queue/account-pause";
 import { COMMENT_JOB_NAME, getDMQueue } from "@/lib/queue/client";
 import { lastPacedSlot, recoveryPaceKey } from "@/lib/queue/send-pacing";
@@ -603,6 +604,10 @@ async function sweepCampaign({
  * already asks for. The trade-off: an ad becomes visible to the sweep only once
  * a single comment on it has arrived. That is enough for the failure being
  * covered here, where some webhooks arrive and others do not.
+ *
+ * The stored notifications are kept 30 days (lib/ops/retention.ts, E3), so
+ * the lookup reads that far back and no further: an ad copy is found only
+ * through a comment on it of the last 30 days.
  */
 export async function adMediaFor(postId: string): Promise<string[]> {
   try {
@@ -613,7 +618,7 @@ export async function adMediaFor(postId: string): Promise<string[]> {
            jsonb_array_elements(entry->'changes') change
       WHERE change->>'field' = 'comments'
         AND change->'value'->'media'->>'original_media_id' = ${postId}
-        AND w."createdAt" > now() - interval '90 days'
+        AND w."createdAt" > now() - make_interval(secs => ${RAW_EVENT_RETENTION_MS / 1000})
     `;
     return rows
       .map((r) => r.mediaId)

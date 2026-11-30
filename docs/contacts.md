@@ -99,9 +99,8 @@ route does it in the same request and asks Instagram nothing
   the message lose its content: text, attachments, what it replied to. Its id
   and Meta's flags stay, so the messaging silence check still counts it, and
   button taps and read receipts in the same notification stay as they are. A
-  notification older than 30 days keeps the content until the retention of
-  raw notifications deletes it; that retention (at most 30 days) has to be
-  live before the app is submitted to Meta.
+  notification older than 30 days is deleted as a whole by the retention
+  ([retention](retention.md)), so no older copy keeps the content.
 - For 7 days Redis keeps a marker, `own:unsent:<hash>` (a hash of the
   message id, no text). An original that arrives after its deletion, for
   example a delivery Meta repeats after an error, or one in the same

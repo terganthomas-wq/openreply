@@ -5,6 +5,17 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const { mockPrisma, processWebhook } = vi.hoisted(() => ({
+  mockPrisma: { operationalEvent: { create: vi.fn() } },
+  processWebhook: vi.fn(),
+}));
+// The route's database and its processing, for the route tests at the end.
+vi.mock("@/lib/db/client", () => ({ prisma: mockPrisma }));
+vi.mock("@/lib/queue/process-webhook", () => ({ processInstagramWebhook: processWebhook }));
+
+import { POST as webhookRoute } from "../app/api/webhook/route";
 import {
   verifyWebhookSignature,
   parseCommentEvents,
@@ -757,5 +768,76 @@ describe("a bare reaction to a message", () => {
     );
     const neverGetsOne = /Reaktion[^.]*bekommt das Tool nicht/.test(handbook.replace(/\s+/g, " "));
     expect(neverGetsOne, "the handbook says the tool never gets a reaction").toBe(false);
+  });
+});
+
+describe("the webhook route", () => {
+  // A follower's DM, as Meta would deliver it.
+  const body = JSON.stringify({
+    object: "instagram",
+    entry: [
+      {
+        id: "ig_456",
+        time: 1234567890,
+        messaging: [
+          {
+            sender: { id: "person_789" },
+            recipient: { id: "ig_456" },
+            message: { mid: "mid_secret", text: "LINK bitte, das ist privat" },
+          },
+        ],
+      },
+    ],
+  });
+  const sign = (raw: string, secret = "test_app_secret_12345") =>
+    "sha256=" + createHmac("sha256", secret).update(raw).digest("hex");
+  const post = (raw: string, signature: string | null) =>
+    webhookRoute(
+      new NextRequest("https://app.example.test/api/webhook", {
+        method: "POST",
+        body: raw,
+        headers: signature ? { "x-hub-signature-256": signature } : {},
+      })
+    );
+
+  beforeEach(() => {
+    mockPrisma.operationalEvent.create.mockReset().mockResolvedValue({});
+    processWebhook.mockReset().mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ["a signature from another secret", sign(body, "wrong_secret"), true],
+    ["no signature", null, false],
+  ])("answers %s with 401 and keeps nothing of the body (S9-B3)", async (_case, signature, hadHeader) => {
+    const response = await post(body, signature);
+
+    expect(response.status).toBe(401);
+    expect(processWebhook).not.toHaveBeenCalled();
+    expect(mockPrisma.operationalEvent.create).toHaveBeenCalledTimes(1);
+    const [{ data }] = mockPrisma.operationalEvent.create.mock.calls[0];
+    expect(data).toEqual({
+      source: "SYSTEM",
+      level: "WARNING",
+      message: "Webhook signature verification failed",
+      payload: { hadSignatureHeader: hadHeader, bodyLength: body.length },
+    });
+    const written = JSON.stringify(data);
+    for (const piece of ["LINK", "privat", "person_789", "mid_secret", "messaging", "instagram"]) {
+      expect(written, piece).not.toContain(piece);
+    }
+  });
+
+  it("still answers 401 when the event cannot be written", async () => {
+    mockPrisma.operationalEvent.create.mockRejectedValue(new Error("database away"));
+    expect((await post(body, sign(body, "wrong_secret"))).status).toBe(401);
+  });
+
+  it("processes a delivery with a valid signature and writes no warning", async () => {
+    const response = await post(body, sign(body));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true });
+    expect(processWebhook).toHaveBeenCalledWith({ payload: JSON.parse(body), provider: "META" });
+    expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
   });
 });

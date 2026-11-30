@@ -48,6 +48,7 @@ import {
   reconcileComments,
 } from "../lib/polling/comment-reconciler";
 import { hashRecipientId } from "@/lib/tracking/server";
+import { RAW_EVENT_RETENTION_MS } from "@/lib/ops/retention";
 import { FakeRedis } from "./helpers/fake-redis";
 
 beforeEach(() => {
@@ -95,6 +96,18 @@ describe("adMediaFor", () => {
   it("swallows a query failure, leaving the post itself still swept", async () => {
     mockPrisma.$queryRaw.mockRejectedValue(new Error("connection lost"));
     await expect(adMediaFor(POST)).resolves.toEqual([]);
+  });
+
+  it("reads back as far as the stored notifications are kept (S9-B1), no further", async () => {
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    await adMediaFor(POST);
+
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const text = strings.join("?");
+    expect(text).toContain('w."createdAt" > now() - make_interval(secs => ?)');
+    expect(text).not.toMatch(/interval '\d+ days'/);
+    expect(values).toEqual([POST, RAW_EVENT_RETENTION_MS / 1000]);
+    expect(RAW_EVENT_RETENTION_MS / 1000).toBe(30 * 24 * 60 * 60);
   });
 });
 
