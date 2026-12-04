@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import { Analytics } from "@vercel/analytics/next";
 import { PRODUCT_NAME } from "@/lib/brand";
 import "./globals.css";
 
@@ -32,6 +31,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+// No visitor statistics on any page: upstream's Vercel Web Analytics is left
+// out on purpose (docs/stack.md, __tests__/no-visitor-statistics.test.ts).
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -45,7 +46,6 @@ export default function RootLayout({
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         {children}
-        <Analytics />
       </body>
     </html>
   );

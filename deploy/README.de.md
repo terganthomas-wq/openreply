@@ -1411,6 +1411,15 @@ Deshalb gehören `LEGAL_PRIVACY_URL` und `LEGAL_TERMS_URL` immer dazu. Trag
 alle Werte auch in `meine-zugangsdaten.env` ein, dann behält ein späterer Lauf
 von `make-env.mjs` sie in `vercel.env`.
 
+**Keine Besucherstatistik.** Keine Seite der App lädt eine Besucherstatistik,
+auch Anmeldung und Dashboard nicht. Das Originalprojekt bringt Vercel Web
+Analytics mit. Hier sind der Baustein in `app/layout.tsx` und das Paket
+`@vercel/analytics` entfernt, aus Gründen des Datenschutzes. Bringt ein Update
+des Originalprojekts Web Analytics zurück oder Speed Insights von Vercel dazu,
+schlägt der Test `__tests__/no-visitor-statistics.test.ts` fehl. Dann beides
+wieder herausnehmen. Soll es doch eine Statistik geben, muss vorher die
+Datenschutzerklärung dazu passen.
+
 ## Löschfristen
 
 Das Tool löscht von selbst, was es nicht mehr braucht

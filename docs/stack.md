@@ -51,6 +51,12 @@ worker + Postgres + Redis) are covered in [setup.md](setup.md).
 | Login email | Resend | Free (3k emails/mo) |
 | Instagram API | Meta app with Instagram Login or Unified login | Free |
 
+For privacy, no page of the app loads visitor statistics: this fork removed the
+upstream project's Vercel Web Analytics (the `@vercel/analytics` package and
+its component in `app/layout.tsx`). `__tests__/no-visitor-statistics.test.ts`
+fails if a merge brings it back or adds Vercel Speed Insights. Take them out
+again, or update the privacy policy before any statistics come in.
+
 ## Environment variables
 
 Names only — values live in `.env` (gitignored) or the host's env settings, never
